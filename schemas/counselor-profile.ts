@@ -15,3 +15,10 @@ export const counselorProfileSchema = z.object({
     .refine((value) => /^(?:[\n\t]|[^<>\p{Cc}])+$/u.test(value), "Use plain text without angle brackets or control characters.")
     .nullish(),
 });
+
+export const counselorDecisionReasonSchema = z.string().trim()
+  .refine((value) => {
+    const length = textLength(value);
+    return length >= 1 && length <= 500;
+  }, "Enter a reason of 1 to 500 characters.")
+  .regex(/^[^<>\p{Cc}]+$/u, "Use plain text without angle brackets or control characters.");

@@ -83,6 +83,34 @@ export type CounselorApplicationResponse = {
   | { approvalStatus: Exclude<CounselorApprovalStatus, "REJECTED"> }
 );
 
+export interface AdminCounselorProfile {
+  id: string;
+  userId: string;
+  approvalStatus: CounselorApprovalStatus;
+  professionalTitle: string | null;
+  biography: string | null;
+  rejectionReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  approvedById: string | null;
+  approvedAt: string | null;
+  rejectedById: string | null;
+  rejectedAt: string | null;
+  suspendedById: string | null;
+  suspendedAt: string | null;
+  user: Pick<ApiUser, "firstName" | "lastName" | "username" | "status"> & { deletedAt: string | null };
+}
+
+export interface CounselorReviewEvent {
+  id: string;
+  actorUserId: string;
+  action: string;
+  result: string;
+  metadata: JsonValue;
+  correlationId: string | null;
+  createdAt: string;
+}
+
 export interface Diary {
   id: string;
   userId: string;

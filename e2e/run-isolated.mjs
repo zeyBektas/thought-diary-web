@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { runCounselorApplicationSuite } from './counselor-application-suite.mjs';
+import { runAdminCounselorReviewSuite } from './admin-counselor-review-suite.mjs';
 import { runSharingSuite } from './sharing-suite.mjs';
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -125,7 +126,7 @@ try {
     stage = 'synthetic fixtures';
     const hash = await bcrypt.hash(accountPassword, 10);
     const roles = new Map();
-    for (const code of ['CLIENT', 'COUNSELOR', 'PLATFORM_ADMIN']) {
+    for (const code of ['CLIENT', 'COUNSELOR', 'PLATFORM_ADMIN', 'ADMIN']) {
       const id = randomUUID();
       await client.query('INSERT INTO roles (id, code, "createdAt", "updatedAt") VALUES ($1, $2, NOW(), NOW())', [id, code]);
       roles.set(code, id);
@@ -139,6 +140,9 @@ try {
       ['other-counselor@example.test', ['COUNSELOR'], 'CounselorB', true],
       ['dual-role@example.test', ['CLIENT', 'COUNSELOR'], 'Dual', true],
       ['pending@example.test', ['COUNSELOR'], 'Pending', false],
+      ['review-applicant@example.test', ['CLIENT'], 'Review Applicant', false],
+      ['legacy-admin@example.test', ['ADMIN'], 'Legacy Admin', false],
+      ['org-admin@example.test', ['CLIENT'], 'Organization Admin', false],
     ]) {
       const id = assignments[0] === 'PLATFORM_ADMIN' ? adminId : randomUUID();
       await client.query(`INSERT INTO users (id, email, "firstName", "lastName", "passwordHash", "roleId", status, "createdAt", "updatedAt") VALUES ($1, $2, $3, 'User', $4, $5, 'ACTIVE', NOW(), NOW())`, [id, email, firstName, hash, roles.get(assignments[0])]);
@@ -147,6 +151,11 @@ try {
       }
       if (approved) {
         await client.query(`INSERT INTO counselor_profiles (id, "userId", "approvalStatus", "approvedById", "approvedAt", "createdAt", "updatedAt") VALUES ($1, $2, 'APPROVED', $3, NOW(), NOW(), NOW())`, [randomUUID(), id, adminId]);
+      }
+      if (email === 'org-admin@example.test') {
+        const organizationId = randomUUID();
+        await client.query('INSERT INTO organizations (id, name, "createdAt", "updatedAt") VALUES ($1, $2, NOW(), NOW())', [organizationId, 'Synthetic review denial']);
+        await client.query('INSERT INTO organization_memberships (id, "organizationId", "userId", permission, "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, NOW(), NOW())', [randomUUID(), organizationId, id, 'ORG_ADMIN']);
       }
     }
   } finally { await client.end(); }
@@ -183,6 +192,7 @@ try {
   for (const [suite, run] of [
     ['browser counselor application suite', runCounselorApplicationSuite],
     ['browser sharing suite', runSharingSuite],
+    ['browser admin counselor review suite', runAdminCounselorReviewSuite],
   ]) {
     if (interrupted) throw new Error('Interrupted.');
     try {

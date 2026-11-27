@@ -1,6 +1,6 @@
 "use client";
 
-import { isClient, isCounselorEligible } from "@/lib/auth/capabilities";
+import { isClient, isCounselorEligible, isPlatformAdmin } from "@/lib/auth/capabilities";
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -78,6 +78,11 @@ function DashboardContent() {
         ) : (
           <Link href="/counselor-application" className="mt-6 inline-block text-sm font-medium underline underline-offset-4">
             Counselor application
+          </Link>
+        )}
+        {isPlatformAdmin(currentUser) && (
+          <Link href="/admin/counselors" className="mt-6 ml-4 inline-block text-sm font-medium underline underline-offset-4">
+            Counselor review
           </Link>
         )}
         {isClient(currentUser) ? <ClientRelationships /> : null}

@@ -3,7 +3,7 @@ import { clearSession, getAccessToken, getSessionGeneration, readVerifiedIdentit
 
 export async function authenticatedFetch<T>(
   path: string,
-  options: ApiRequestOptions = {},
+  { replayAfterRefresh = true, ...options }: ApiRequestOptions & { replayAfterRefresh?: boolean } = {},
 ) {
   const accessToken = options.accessToken ?? getAccessToken();
   const generation = getSessionGeneration();
@@ -30,7 +30,7 @@ export async function authenticatedFetch<T>(
     const rotated = currentToken && currentToken !== accessToken
       ? (readVerifiedIdentity().currentUser ?? await reconcileSession()) && getAccessToken()
       : (await refreshSession())?.accessToken;
-    if (!rotated || !isCurrent()) throw error;
+    if (!rotated || !isCurrent() || !replayAfterRefresh) throw error;
 
     try {
       return await request(rotated);

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { listRelationships, requestRelationship } from "@/lib/api/relationships";
 import { getErrorMessage } from "@/lib/forms";
 import { ApiError } from "@/lib/api/client";
+import { isPlatformAdmin } from "@/lib/auth/capabilities";
 import { relationshipRequestSchema } from "@/schemas/relationship";
 import type { CareRelationshipStatus, Relationship } from "@/types/api";
 
@@ -133,6 +134,11 @@ function CounselorDashboard() {
           <Link href="/counselor-application" className="mt-4 inline-block text-sm font-medium underline underline-offset-4">
             Professional profile
           </Link>
+          {isPlatformAdmin(currentUser) && (
+            <Link href="/admin/counselors" className="mt-4 ml-4 inline-block text-sm font-medium underline underline-offset-4">
+              Counselor review
+            </Link>
+          )}
         </section>
 
         <section className="mt-10 rounded-2xl border border-border bg-card p-6 shadow-sm" aria-labelledby="request-heading">
