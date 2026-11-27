@@ -75,7 +75,11 @@ function DashboardContent() {
           <Link href="/counselor/dashboard" className="mt-6 inline-block text-sm font-medium underline underline-offset-4">
             Counselor dashboard
           </Link>
-        ) : null}
+        ) : (
+          <Link href="/counselor-application" className="mt-6 inline-block text-sm font-medium underline underline-offset-4">
+            Counselor application
+          </Link>
+        )}
         {isClient(currentUser) ? <ClientRelationships /> : null}
 
         <section className="mt-10 space-y-5">

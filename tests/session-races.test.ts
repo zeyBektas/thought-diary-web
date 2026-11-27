@@ -40,7 +40,7 @@ describe("session refresh races", () => {
   it("refreshes the current session normally", async () => {
     saveAuthResponse(auth("a")); mocks.fetch.mockResolvedValueOnce({ accessToken: "new", refreshToken: "new-refresh" }).mockResolvedValueOnce(verifiedUser(["CLIENT"], false, "a"));
     expect(await refreshSession()).toMatchObject({ accessToken: "new", currentUser: verifiedUser(["CLIENT"], false, "a") });
-    expect(mocks.fetch).toHaveBeenLastCalledWith("/auth/me", { accessToken: "new" });
+    expect(mocks.fetch).toHaveBeenLastCalledWith("/auth/me", { accessToken: "new", cache: "no-store" });
     expect(readSession()?.accessToken).toBe("new");
   });
   it("clears only the session whose refresh received a definitive 401", async () => {

@@ -64,6 +64,25 @@ export interface CurrentUserResponse {
   role: RoleCode;
 }
 
+export interface CounselorProfileInput {
+  professionalTitle?: string | null;
+  biography?: string | null;
+}
+
+export type CounselorApprovalStatus = "PENDING" | "APPROVED" | "REJECTED" | "SUSPENDED";
+
+export type CounselorApplicationResponse = {
+  id: string;
+  userId: string;
+  professionalTitle: string | null;
+  biography: string | null;
+  createdAt: string;
+  updatedAt: string;
+} & (
+  | { approvalStatus: "REJECTED"; rejectionReason: string | null }
+  | { approvalStatus: Exclude<CounselorApprovalStatus, "REJECTED"> }
+);
+
 export interface Diary {
   id: string;
   userId: string;

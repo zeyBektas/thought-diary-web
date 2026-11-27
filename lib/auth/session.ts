@@ -4,6 +4,7 @@ import { ApiError } from "@/lib/api/client";
 
 const STORAGE_KEY = "thought-diary.auth-session";
 let sessionGeneration = 0;
+let identityRevision = 0;
 export const SESSION_UPDATED_EVENT = "thought-diary:session-updated";
 export const SESSION_EXPIRED_EVENT = "thought-diary:session-expired";
 
@@ -123,10 +124,12 @@ function recordFailure(error: unknown, scope: SessionScope) {
 function checkIdentity(session: AuthSession, scope: SessionScope, canRefresh: boolean) {
   if (identityRequest && sameScope(identityRequest.scope, scope)) return identityRequest.promise;
 
+  const revision = identityRevision;
+  const canPublish = () => revision === identityRevision && isCurrent(scope);
   const promise = (async () => {
     try {
       const user = await getCurrentUser(session.accessToken);
-      if (!isCurrent(scope)) return null;
+      if (!canPublish()) return null;
       if (typeof user?.userId !== "string" || !user.userId || user.status !== "ACTIVE" ||
           !Array.isArray(user.roles) || typeof user.counselorEligible !== "boolean") {
         throw new Error("Invalid current identity response");
@@ -136,10 +139,12 @@ function checkIdentity(session: AuthSession, scope: SessionScope, canRefresh: bo
       saveSession({ ...session, currentUser: user });
       return user;
     } catch (error) {
-      if (!isCurrent(scope)) return null;
+      if (!canPublish()) return null;
       if (canRefresh && error instanceof ApiError && error.status === 401) {
         await refreshSession();
-        return scope.generation === sessionGeneration ? readVerifiedIdentity().currentUser : null;
+        return revision === identityRevision && scope.generation === sessionGeneration
+          ? readVerifiedIdentity().currentUser
+          : null;
       }
       recordFailure(error, scope);
       return null;
@@ -152,9 +157,22 @@ function checkIdentity(session: AuthSession, scope: SessionScope, canRefresh: bo
   return promise;
 }
 
-export function reconcileSession() {
+export function reconcileSession({ fresh = false }: { fresh?: boolean } = {}): Promise<CurrentUserResponse | null> {
   const session = readSession();
   if (!session) return Promise.resolve(null);
+  if (fresh) {
+    const generation = sessionGeneration;
+    const rotation = refreshRequest?.generation === generation ? refreshRequest.promise : null;
+    // Results started before a confirmed mutation cannot verify the new identity state.
+    identityRevision += 1;
+    identityRequest = null;
+    verified = null;
+    issue = null;
+    notify(SESSION_UPDATED_EVENT);
+    if (rotation) {
+      return rotation.then(() => generation === sessionGeneration ? reconcileSession() : null);
+    }
+  }
   return checkIdentity(session, scopeFor(session), true);
 }
 

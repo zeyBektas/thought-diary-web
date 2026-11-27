@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
+import { runCounselorApplicationSuite } from './counselor-application-suite.mjs';
 import { runSharingSuite } from './sharing-suite.mjs';
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -132,6 +133,7 @@ try {
     const adminId = randomUUID();
     for (const [email, assignments, firstName, approved] of [
       ['admin@example.test', ['PLATFORM_ADMIN'], 'Admin', false],
+      ['applicant@example.test', ['CLIENT'], 'Applicant', false],
       ['client@example.test', ['CLIENT'], 'Synthetic', false],
       ['counselor@example.test', ['COUNSELOR'], 'CounselorA', true],
       ['other-counselor@example.test', ['COUNSELOR'], 'CounselorB', true],
@@ -178,8 +180,18 @@ try {
   await context.close();
   if (interrupted) throw new Error('Interrupted.');
   console.log('Isolated browser login smoke test passed.');
-  stage = 'browser sharing suite';
-  await runSharingSuite({ browser, origin, backendUrl, accountPassword });
+  for (const [suite, run] of [
+    ['browser counselor application suite', runCounselorApplicationSuite],
+    ['browser sharing suite', runSharingSuite],
+  ]) {
+    if (interrupted) throw new Error('Interrupted.');
+    try {
+      await run({ browser, origin, backendUrl, accountPassword });
+    } catch {
+      console.error('Isolated browser test failed during ' + suite + '.');
+      process.exitCode = 1;
+    }
+  }
 } catch {
   console.error(`Isolated browser smoke test failed during ${stage}.`);
   process.exitCode = 1;

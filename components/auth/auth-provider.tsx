@@ -27,7 +27,7 @@ interface AuthContextValue extends ReturnType<typeof readVerifiedIdentity> {
   session: AuthSession | null;
   isLoading: boolean;
   isAuthenticated: boolean;
-  retryIdentity: () => Promise<CurrentUserResponse | null>;
+  retryIdentity: typeof reconcileSession;
   signIn: (response: AuthResponse) => Promise<CurrentUserResponse | null>;
   signOut: () => Promise<void>;
 }

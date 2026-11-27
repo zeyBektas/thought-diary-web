@@ -16,7 +16,7 @@ describe("getCurrentUser", () => {
     request.mockResolvedValue(identity);
 
     await expect(getCurrentUser("synthetic-access")).resolves.toBe(identity);
-    expect(request).toHaveBeenCalledExactlyOnceWith("/auth/me", { accessToken: "synthetic-access" });
+    expect(request).toHaveBeenCalledExactlyOnceWith("/auth/me", { accessToken: "synthetic-access", cache: "no-store" });
   });
 
   it.each([401, 403, 409, 503])("passes %i back to the reconciliation caller without retrying", async (status) => {

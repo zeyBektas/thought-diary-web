@@ -36,5 +36,5 @@ export function logout(refreshToken: string) {
 
 export function getCurrentUser(accessToken: string) {
   // Identity reconciliation owns the retry boundary after token rotation.
-  return apiFetch<CurrentUserResponse>("/auth/me", { accessToken });
+  return apiFetch<CurrentUserResponse>("/auth/me", { accessToken, cache: "no-store" });
 }

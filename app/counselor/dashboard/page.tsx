@@ -130,6 +130,9 @@ function CounselorDashboard() {
           <p className="text-sm font-medium uppercase tracking-[0.2em] text-muted-foreground">Counselor space</p>
           <h1 className="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl">Welcome back, {currentUser?.firstName}.</h1>
           <p className="mt-3 text-muted-foreground">Manage your client relationship requests and connections.</p>
+          <Link href="/counselor-application" className="mt-4 inline-block text-sm font-medium underline underline-offset-4">
+            Professional profile
+          </Link>
         </section>
 
         <section className="mt-10 rounded-2xl border border-border bg-card p-6 shadow-sm" aria-labelledby="request-heading">
