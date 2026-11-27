@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { cpSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -83,6 +83,18 @@ function verifyContainer(requirePort = true) {
 
 try {
   if (process.env.DATABASE_URL || process.env.NODE_ENV === 'production') throw new Error('Unset DATABASE_URL and production NODE_ENV before running.');
+  stage = 'fresh backend build';
+  const backendBuild = join(temp, 'backend');
+  const dist = join(backendBuild, 'dist');
+  mkdirSync(backendBuild);
+  symlinkSync(join(backend, 'node_modules'), join(backendBuild, 'node_modules'), 'dir');
+  const schema = (path) => readFileSync(path, 'utf8').replace(/\s+/g, '');
+  if (schema(join(backend, 'prisma/schema.prisma')) !== schema(join(backend, 'node_modules/.prisma/client/schema.prisma'))) {
+    throw new Error('The installed backend Prisma client does not match the backend schema.');
+  }
+  command(process.execPath, [join(backend, 'node_modules/typescript/bin/tsc'), '--project', join(backend, 'tsconfig.build.json'), '--rootDir', backend, '--outDir', dist, '--incremental', 'false']);
+  console.log('Built current backend sources in the disposable directory.');
+  stage = 'disposable PostgreSQL startup';
   containerId = command('docker', ['create', '--name', name, '--label', `thought-diary.browser=${marker}`, '-e', 'POSTGRES_USER', '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB', '-p', '127.0.0.1::5432', '--tmpfs', '/var/lib/postgresql/data', 'postgres:16'], { ...safeEnv, POSTGRES_USER: user, POSTGRES_PASSWORD: password, POSTGRES_DB: database });
   if (!/^[a-f0-9]{64}$/.test(containerId)) throw new Error('Invalid created container ID.');
   command('docker', ['start', containerId]);
@@ -95,17 +107,45 @@ try {
   if (verifyContainer() !== dbPort) throw new Error('Disposable database endpoint changed.');
   const dbUrl = `postgresql://${user}:${password}@127.0.0.1:${dbPort}/${database}?schema=public`;
   const testEnv = { ...safeEnv, NODE_ENV: 'test', DATABASE_URL: dbUrl, JWT_ACCESS_SECRET: randomBytes(32).toString('hex'), JWT_REFRESH_SECRET: randomBytes(32).toString('hex') };
-  stage = 'migration replay';
-  command(process.execPath, [join(backend, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy', '--config', join(backend, 'prisma.config.ts')], testEnv);
-  if (verifyContainer() !== dbPort) throw new Error('Disposable database endpoint changed.');
-  stage = 'synthetic fixtures';
   const client = new Client({ connectionString: dbUrl });
-  await client.connect();
+  const assertDatabase = async () => {
+    const { rows: [target] } = await client.query('SELECT current_database() AS db, current_user AS username');
+    if (target.db !== database || target.username !== user || verifyContainer() !== dbPort) {
+      throw new Error('Disposable PostgreSQL connection verification failed.');
+    }
+  };
+  stage = 'migration replay';
   try {
+    await client.connect();
+    await assertDatabase();
+    command(process.execPath, [join(backend, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy', '--config', join(backend, 'prisma.config.ts')], testEnv);
+    await assertDatabase();
+    console.log('Verified isolated PostgreSQL endpoint and replayed migrations.');
+    stage = 'synthetic fixtures';
     const hash = await bcrypt.hash(accountPassword, 10);
-    for (const code of ['CLIENT', 'COUNSELOR']) await client.query('INSERT INTO roles (id, code, "createdAt", "updatedAt") VALUES ($1, $2, NOW(), NOW())', [randomUUID(), code]);
-    for (const [email, role, firstName] of [['client@example.test', 'CLIENT', 'Synthetic'], ['counselor@example.test', 'COUNSELOR', 'CounselorA'], ['other-counselor@example.test', 'COUNSELOR', 'CounselorB']]) {
-      await client.query('INSERT INTO users (id, email, "firstName", "lastName", "passwordHash", "roleId", status, "createdAt", "updatedAt") SELECT $1, $2, $3, $4, $5, id, \'ACTIVE\', NOW(), NOW() FROM roles WHERE code = $6', [randomUUID(), email, firstName, 'User', hash, role]);
+    const roles = new Map();
+    for (const code of ['CLIENT', 'COUNSELOR', 'PLATFORM_ADMIN']) {
+      const id = randomUUID();
+      await client.query('INSERT INTO roles (id, code, "createdAt", "updatedAt") VALUES ($1, $2, NOW(), NOW())', [id, code]);
+      roles.set(code, id);
+    }
+    const adminId = randomUUID();
+    for (const [email, assignments, firstName, approved] of [
+      ['admin@example.test', ['PLATFORM_ADMIN'], 'Admin', false],
+      ['client@example.test', ['CLIENT'], 'Synthetic', false],
+      ['counselor@example.test', ['COUNSELOR'], 'CounselorA', true],
+      ['other-counselor@example.test', ['COUNSELOR'], 'CounselorB', true],
+      ['dual-role@example.test', ['CLIENT', 'COUNSELOR'], 'Dual', true],
+      ['pending@example.test', ['COUNSELOR'], 'Pending', false],
+    ]) {
+      const id = assignments[0] === 'PLATFORM_ADMIN' ? adminId : randomUUID();
+      await client.query(`INSERT INTO users (id, email, "firstName", "lastName", "passwordHash", "roleId", status, "createdAt", "updatedAt") VALUES ($1, $2, $3, 'User', $4, $5, 'ACTIVE', NOW(), NOW())`, [id, email, firstName, hash, roles.get(assignments[0])]);
+      for (const role of assignments) {
+        await client.query('INSERT INTO user_roles (id, "userId", "roleId", "assignedAt") VALUES ($1, $2, $3, NOW())', [randomUUID(), id, roles.get(role)]);
+      }
+      if (approved) {
+        await client.query(`INSERT INTO counselor_profiles (id, "userId", "approvalStatus", "approvedById", "approvedAt", "createdAt", "updatedAt") VALUES ($1, $2, 'APPROVED', $3, NOW(), NOW(), NOW())`, [randomUUID(), id, adminId]);
+      }
     }
   } finally { await client.end(); }
   backendPort = await freePort();
@@ -117,7 +157,7 @@ try {
   cpSync(frontend, copy, { recursive: true, filter: (src) => { const rel = src.slice(frontend.length + 1); return !rel || (!['node_modules', '.next', '.git', 'test-results', 'playwright-report'].includes(rel.split('/')[0]) && !rel.split('/').some((part) => part.startsWith('.env'))); } });
   symlinkSync(join(frontend, 'node_modules'), join(copy, 'node_modules'), 'dir');
   stage = 'backend startup';
-  const backendProcess = start(process.execPath, ['-r', join(backend, 'node_modules/tsconfig-paths/register'), join(backend, 'dist/src/main.js')], { ...testEnv, PORT: String(backendPort), CORS_ORIGIN: origin, TS_NODE_BASEURL: join(backend, 'dist'), TS_NODE_PROJECT: join(backend, 'tsconfig.json') }, temp);
+  const backendProcess = start(process.execPath, ['-r', join(backend, 'node_modules/tsconfig-paths/register'), join(dist, 'src/main.js')], { ...testEnv, PORT: String(backendPort), CORS_ORIGIN: origin, TS_NODE_BASEURL: dist, TS_NODE_PROJECT: join(backend, 'tsconfig.json') }, backendBuild);
   await waitReady(backendUrl, backendProcess);
   verifyListener(backendPort, backendProcess);
   stage = 'frontend startup';

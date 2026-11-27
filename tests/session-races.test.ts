@@ -1,3 +1,4 @@
+import { verifiedUser } from "./fixtures/current-user";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthResponse } from "@/types/api";
 
@@ -34,18 +35,20 @@ describe("session refresh races", () => {
     const pending = deferred<object>(); mocks.fetch.mockReturnValue(pending.promise);
     const refresh = refreshSession(); saveAuthResponse(auth("b"));
     pending.resolve({ accessToken: "new", refreshToken: "new-refresh" });
-    expect(await refresh).toBeNull(); expect(readSession()?.user.id).toBe("b");
+    expect(await refresh).toBeNull(); expect(readSession()?.user?.id).toBe("b");
   });
   it("refreshes the current session normally", async () => {
-    saveAuthResponse(auth("a")); mocks.fetch.mockResolvedValue({ accessToken: "new", refreshToken: "new-refresh" });
-    expect((await refreshSession())?.accessToken).toBe("new"); expect(readSession()?.accessToken).toBe("new");
+    saveAuthResponse(auth("a")); mocks.fetch.mockResolvedValueOnce({ accessToken: "new", refreshToken: "new-refresh" }).mockResolvedValueOnce(verifiedUser(["CLIENT"], false, "a"));
+    expect(await refreshSession()).toMatchObject({ accessToken: "new", currentUser: verifiedUser(["CLIENT"], false, "a") });
+    expect(mocks.fetch).toHaveBeenLastCalledWith("/auth/me", { accessToken: "new" });
+    expect(readSession()?.accessToken).toBe("new");
   });
-  it("clears only the session whose refresh failed", async () => {
-    saveAuthResponse(auth("a")); mocks.fetch.mockRejectedValueOnce(new Error("failed"));
+  it("clears only the session whose refresh received a definitive 401", async () => {
+    saveAuthResponse(auth("a")); mocks.fetch.mockRejectedValueOnce(new ApiError("failed", 401));
     expect(await refreshSession()).toBeNull(); expect(readSession()).toBeNull();
     saveAuthResponse(auth("a")); const pending = deferred<object>(); mocks.fetch.mockReturnValueOnce(pending.promise);
-    const refresh = refreshSession(); saveAuthResponse(auth("b")); pending.reject(new Error("failed"));
-    expect(await refresh).toBeNull(); expect(readSession()?.user.id).toBe("b");
+    const refresh = refreshSession(); saveAuthResponse(auth("b")); pending.reject(new ApiError("failed", 401));
+    expect(await refresh).toBeNull(); expect(readSession()?.user?.id).toBe("b");
   });
 });
 
@@ -59,10 +62,11 @@ describe("authenticated request retry", () => {
     const pending = deferred<unknown>();
     const result = { value: path };
     mocks.fetch.mockImplementation((url: string, options: { accessToken?: string }) => {
+      if (url === "/auth/me" && options.accessToken === "new") return Promise.resolve(verifiedUser(["CLIENT"], false, "a"));
       if (url === "/auth/refresh") return Promise.resolve({ accessToken: "new", refreshToken: "new-refresh" });
       if (url === path && options.accessToken === "access-a") return pending.promise;
       if (url === path && options.accessToken === "new") return Promise.resolve(result);
-      return Promise.reject(new Error("Unexpected request"));
+      return Promise.reject(new ApiError("Unexpected request", 401));
     });
     const request = load();
     await expect(refreshSession()).resolves.toMatchObject({ accessToken: "new" });
@@ -71,6 +75,7 @@ describe("authenticated request retry", () => {
     await expect(request).resolves.toEqual(result);
     expect(mocks.fetch.mock.calls.filter(([url]) => url === path)).toHaveLength(2);
     expect(mocks.fetch.mock.calls.filter(([url]) => url === "/auth/refresh")).toHaveLength(1);
+    expect(mocks.fetch.mock.calls.filter(([url]) => url === "/auth/me")).toHaveLength(1);
   });
   it("does not retry an old request after an account change", async () => {
     saveAuthResponse(auth("a"));
@@ -81,11 +86,12 @@ describe("authenticated request retry", () => {
     pending.reject(new ApiError("unauthorized", 401));
     await expect(request).rejects.toBeInstanceOf(ApiError);
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
-    expect(readSession()?.user.id).toBe("b");
+    expect(readSession()?.user?.id).toBe("b");
   });
   it("reuses a new token when a second old request receives a late 401", async () => {
     saveAuthResponse(auth("a")); const late = deferred<object>();
     mocks.fetch.mockImplementation((path: string, options: { accessToken?: string }) => {
+      if (path === "/auth/me" && options.accessToken === "new") return Promise.resolve(verifiedUser(["CLIENT"], false, "a"));
       if (path === "/auth/refresh") return Promise.resolve({ accessToken: "new", refreshToken: "new-refresh" });
       if (options.accessToken === "new") return Promise.resolve({ ok: true });
       return path === "/first" ? Promise.reject(new ApiError("unauthorized", 401)) : late.promise;
@@ -103,8 +109,13 @@ describe("authenticated request retry", () => {
   });
   it("does not refresh again if the retry also returns 401", async () => {
     saveAuthResponse(auth("a"));
-    mocks.fetch.mockImplementation((path: string) => path === "/auth/refresh" ? Promise.resolve({ accessToken: "new", refreshToken: "new-refresh" }) : Promise.reject(new ApiError("unauthorized", 401)));
+    mocks.fetch.mockImplementation((path: string) => {
+      if (path === "/auth/refresh") return Promise.resolve({ accessToken: "new", refreshToken: "new-refresh" });
+      if (path === "/auth/me") return Promise.resolve(verifiedUser(["CLIENT"], false, "a"));
+      return Promise.reject(new ApiError("unauthorized", 401));
+    });
     await expect(authenticatedFetch("/data")).rejects.toBeInstanceOf(ApiError);
-    expect(mocks.fetch).toHaveBeenCalledTimes(3);
+    expect(mocks.fetch).toHaveBeenCalledTimes(4);
+    expect(readSession()).toBeNull();
   });
 });

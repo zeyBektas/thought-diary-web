@@ -1,14 +1,16 @@
+import { verifiedUser } from "./fixtures/current-user";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 
 import { ApiError } from "@/lib/api/client";
-import type { CounselorDiary, RoleCode } from "@/types/api";
+import type { CounselorDiary, CurrentUserResponse, RoleCode } from "@/types/api";
 
 const mocks = vi.hoisted(() => ({
   detail: vi.fn(),
   replace: vi.fn(),
   auth: {
-    session: null as null | { accessToken: string; user: { role: { code: RoleCode }; firstName: string } },
+    session: null as null | { accessToken: string },
+    currentUser: null as CurrentUserResponse | null,
     isAuthenticated: false,
     isLoading: false,
   },
@@ -32,7 +34,8 @@ import CounselorDiaryDetailPage from "@/app/counselor/diaries/[id]/page";
 
 function authenticate(role: RoleCode = "COUNSELOR") {
   mocks.auth = {
-    session: { accessToken: "token", user: { role: { code: role }, firstName: "Counselor" } },
+    session: { accessToken: "token" },
+    currentUser: verifiedUser([role], role === "COUNSELOR"),
     isAuthenticated: true,
     isLoading: false,
   };
@@ -61,7 +64,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.auth = { session: null, isAuthenticated: false, isLoading: false };
+  mocks.auth = { session: null, currentUser: null, isAuthenticated: false, isLoading: false };
   mocks.params = { id: "entry-one" };
 });
 afterEach(() => cleanup());
@@ -173,7 +176,8 @@ describe("counselor diary detail", () => {
   it("does not fetch for a client session", async () => {
     authenticate("CLIENT");
     render(<CounselorDiaryDetailPage />);
-    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/dashboard"));
+    expect(await screen.findByText("You do not have access to this area.")).toBeTruthy();
+    expect(mocks.replace).not.toHaveBeenCalled();
     expect(mocks.detail).not.toHaveBeenCalled();
   });
 });

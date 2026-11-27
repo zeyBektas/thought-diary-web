@@ -6,7 +6,7 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
-export type RoleCode = "ADMIN" | "CLIENT" | "COUNSELOR";
+export type RoleCode = "ADMIN" | "CLIENT" | "COUNSELOR" | "PLATFORM_ADMIN";
 export type UserStatus = "ACTIVE" | "INACTIVE" | "SUSPENDED";
 export type CareRelationshipStatus =
   | "PENDING"
@@ -53,6 +53,14 @@ export interface AuthResponse {
 export interface CurrentUserResponse {
   userId: string;
   email: string;
+  username: string | null;
+  firstName: string;
+  lastName: string;
+  phone: string | null;
+  status: UserStatus;
+  roles: RoleCode[];
+  counselorEligible: boolean;
+  /** Legacy compatibility only; use roles and counselorEligible for access. */
   role: RoleCode;
 }
 

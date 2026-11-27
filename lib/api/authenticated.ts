@@ -1,5 +1,5 @@
 import { apiFetch, type ApiRequestOptions, ApiError } from "./client";
-import { getAccessToken, getSessionGeneration, refreshSession } from "@/lib/auth/session";
+import { clearSession, getAccessToken, getSessionGeneration, readVerifiedIdentity, reconcileSession, refreshSession } from "@/lib/auth/session";
 
 export async function authenticatedFetch<T>(
   path: string,
@@ -7,30 +7,37 @@ export async function authenticatedFetch<T>(
 ) {
   const accessToken = options.accessToken ?? getAccessToken();
   const generation = getSessionGeneration();
+  const isCurrent = () => generation === getSessionGeneration();
+  const request = async (token: string | undefined) => {
+    try {
+      const result = await apiFetch<T>(path, { ...options, accessToken: token });
+      if (!isCurrent()) throw new DOMException("The session changed.", "AbortError");
+      return result;
+    } catch (error) {
+      if (isCurrent() && error instanceof ApiError && error.status === 403) {
+        void reconcileSession();
+      }
+      throw error;
+    }
+  };
 
   try {
-    return await apiFetch<T>(path, {
-      ...options,
-      accessToken,
-    });
+    return await request(accessToken);
   } catch (error) {
-    if (!(error instanceof ApiError) || error.status !== 401) {
-      throw error;
-    }
+    if (!isCurrent() || !(error instanceof ApiError) || error.status !== 401) throw error;
 
-    if (generation !== getSessionGeneration()) throw error;
     const currentToken = getAccessToken();
-    if (currentToken && currentToken !== accessToken) {
-      return apiFetch<T>(path, { ...options, accessToken: currentToken });
-    }
-    const refreshedSession = await refreshSession();
-    if (!refreshedSession) {
-      throw error;
-    }
+    const rotated = currentToken && currentToken !== accessToken
+      ? (readVerifiedIdentity().currentUser ?? await reconcileSession()) && getAccessToken()
+      : (await refreshSession())?.accessToken;
+    if (!rotated || !isCurrent()) throw error;
 
-    return apiFetch<T>(path, {
-      ...options,
-      accessToken: refreshedSession.accessToken,
-    });
+    try {
+      return await request(rotated);
+    } catch (retryError) {
+      if (isCurrent() && getAccessToken() === rotated &&
+          retryError instanceof ApiError && retryError.status === 401) clearSession();
+      throw retryError;
+    }
   }
 }

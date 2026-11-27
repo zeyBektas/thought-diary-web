@@ -1,5 +1,7 @@
 "use client";
 
+import { isClient, isCounselorEligible } from "@/lib/auth/capabilities";
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -15,7 +17,7 @@ import { getErrorMessage } from "@/lib/forms";
 import type { Diary, Emotion } from "@/types/api";
 
 function DashboardContent() {
-  const { session } = useAuth();
+  const { currentUser, session } = useAuth();
   const [diaries, setDiaries] = useState<Diary[]>([]);
   const [emotions, setEmotions] = useState<Emotion[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -54,7 +56,7 @@ function DashboardContent() {
           <div className="mt-4 flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
             <div className="max-w-2xl space-y-3">
               <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
-                Welcome back, {session?.user.firstName}.
+                Welcome back, {currentUser?.firstName}.
               </h1>
               <p className="leading-7 text-muted-foreground">
                 Take a moment to notice what is present for you today.
@@ -69,7 +71,12 @@ function DashboardContent() {
           </div>
         </section>
 
-        {session?.user.role.code === "CLIENT" ? <ClientRelationships /> : null}
+        {isCounselorEligible(currentUser) ? (
+          <Link href="/counselor/dashboard" className="mt-6 inline-block text-sm font-medium underline underline-offset-4">
+            Counselor dashboard
+          </Link>
+        ) : null}
+        {isClient(currentUser) ? <ClientRelationships /> : null}
 
         <section className="mt-10 space-y-5">
           <div className="flex items-center justify-between gap-4">

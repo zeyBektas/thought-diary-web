@@ -9,9 +9,9 @@ import { ApiError } from "@/lib/api/client";
 import type { Relationship } from "@/types/api";
 
 export function ClientRelationships() {
-  const { session } = useAuth();
+  const { currentUser, session } = useAuth();
   const token = session?.accessToken;
-  const userId = session?.user.id;
+  const userId = currentUser?.userId;
   const [relationships, setRelationships] = useState<Relationship[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);

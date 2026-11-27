@@ -41,6 +41,7 @@ interface DiaryFormProps {
   onSubmit: (input: CreateDiaryInput | UpdateDiaryInput) => Promise<void>;
   sharingAccessToken?: string;
   initialSharing?: DiarySharingState;
+  loadInitialSharing?: () => Promise<DiarySharingState | undefined>;
   sharingBlocked?: boolean;
 }
 
@@ -63,26 +64,30 @@ export function DiaryForm({
   onSubmit,
   sharingAccessToken,
   initialSharing,
+  loadInitialSharing,
   sharingBlocked = false,
 }: DiaryFormProps) {
   const [values, setValues] = useState<DiaryFormValues>(() => initialValues(diary));
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof DiaryFormValues, string>>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [counselors, setCounselors] = useState<CounselorRecipient[] | null>(null);
-  const [recipientIds, setRecipientIds] = useState<string[]>(() => initialSharing?.recipients.map((item) => item.relationshipId) ?? []);
-  const [baselineIds, setBaselineIds] = useState<string[]>(() => initialSharing?.recipients.map((item) => item.relationshipId) ?? []);
-  const [shareVersion, setShareVersion] = useState(initialSharing?.shareVersion);
+  const [selectedIds, setRecipientIds] = useState<string[] | null>(null);
+  const [baseline, setBaseline] = useState<Pick<DiarySharingState, "shareVersion"> & { ids: string[]; observedVersion: string | undefined } | null>(null);
   const [recovery, setRecovery] = useState<"conflict" | "eligibility" | null>(null);
   const [refreshed, setRefreshed] = useState<DiarySharingState | null>(null);
   const [attemptedNames, setAttemptedNames] = useState<string[]>([]);
-  const [acceptedExternalSharing, setAcceptedExternalSharing] = useState(initialSharing);
   const [lookupStatus, setLookupStatus] = useState<"idle" | "loading" | "error" | "loaded">("idle");
   const [lookupError, setLookupError] = useState<string | null>(null);
   const lookupVersion = useRef(0);
   const lookupPending = useRef(false);
   const submitting = useRef(false);
   const isJsonMode = Boolean(diary && getDiaryText(diary.content) === null);
-  const visibilityChanged = Boolean(diary && values.visibility !== diary.visibility);
+  const legacyVisibility = diary?.visibility === "ORGANIZATION" || diary?.visibility === "PUBLIC";
+  const visibilityChanged = Boolean(diary && !legacyVisibility && values.visibility !== diary.visibility);
+  const initialIds = initialSharing?.recipients.map((item) => item.relationshipId) ?? [];
+  const baselineIds = baseline?.ids ?? initialIds;
+  const recipientIds = selectedIds ?? baselineIds;
+  const shareVersion = baseline?.shareVersion ?? initialSharing?.shareVersion;
   const recipientsChanged = recipientIds.length !== baselineIds.length || recipientIds.some((id) => !baselineIds.includes(id));
   const sharingChanged = Boolean(diary && (visibilityChanged || (values.visibility === "COUNSELOR" && recipientsChanged)));
   const requiresCounselorLookup = Boolean(
@@ -90,11 +95,15 @@ export function DiaryForm({
       values.visibility === "COUNSELOR" &&
       (!diary || sharingChanged),
   );
-  const externalSharingChanged = Boolean(initialSharing && acceptedExternalSharing && (
-    initialSharing.shareVersion !== acceptedExternalSharing.shareVersion ||
-    initialSharing.recipients.length !== acceptedExternalSharing.recipients.length ||
-    initialSharing.recipients.some(({ relationshipId }) => !acceptedExternalSharing.recipients.some((item) => item.relationshipId === relationshipId))
-  ));
+  const externalSharingChanged = Boolean(sharingAccessToken && initialSharing && baseline &&
+    initialSharing.shareVersion !== baseline.observedVersion);
+  const sharingUnavailable = sharingChanged && (!sharingAccessToken || sharingBlocked || !shareVersion || externalSharingChanged);
+  function acceptBaseline(shares: DiarySharingState, useCurrentRecipients: boolean) {
+    const ids = shares.recipients.map((item) => item.relationshipId);
+    setBaseline({ ids, shareVersion: shares.shareVersion, observedVersion: initialSharing?.shareVersion });
+    if (useCurrentRecipients) setRecipientIds(ids);
+  }
+
   const emotionOptions = useMemo(
     () => [...emotions].sort((a, b) => a.code.localeCompare(b.code)),
     [emotions],
@@ -109,6 +118,9 @@ export function DiaryForm({
     setLookupStatus("loading");
     setLookupError(null);
     try {
+      if (diary && !initialSharing && loadInitialSharing && !await loadInitialSharing()) {
+        throw new Error("Current recipients could not be loaded.");
+      }
       const response = await listShareableCounselors(sharingAccessToken);
       if (version === lookupVersion.current) {
         setCounselors(response.counselors);
@@ -152,7 +164,7 @@ export function DiaryForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current || isSubmitting || recovery || sharingBlocked || externalSharingChanged || (requiresCounselorLookup && lookupStatus !== "loaded") || (sharingChanged && !shareVersion)) return;
+    if (submitting.current || isSubmitting || recovery || sharingUnavailable || (requiresCounselorLookup && lookupStatus !== "loaded")) return;
     setFormError(null);
 
     const parsed = diaryFormSchema.safeParse(values);
@@ -213,9 +225,9 @@ export function DiaryForm({
           {formError}
         </p>
       ) : null}
-      {sharingBlocked ? <p role="status" className="text-sm text-muted-foreground">Saving is unavailable until current sharing information is loaded.</p> : null}
-      {externalSharingChanged && initialSharing ? <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><p>Sharing changed while you were editing. Your draft and selected recipients are preserved.</p><p>Current recipients: {initialSharing.recipients.length ? initialSharing.recipients.map(({ counselor }) => `${counselor.firstName} ${counselor.lastName}`).join(", ") : "None"}.</p><p>Review your selection and the current recipients before continuing.</p><button type="button" className="mt-2 underline" onClick={() => { setAcceptedExternalSharing(initialSharing); setShareVersion(initialSharing.shareVersion); setBaselineIds(initialSharing.recipients.map((item) => item.relationshipId)); }}>Keep my selection and review</button><button type="button" className="ml-4 mt-2 underline" onClick={() => { setAcceptedExternalSharing(initialSharing); setShareVersion(initialSharing.shareVersion); const ids = initialSharing.recipients.map((item) => item.relationshipId); setBaselineIds(ids); setRecipientIds(ids); }}>Use current recipients and review</button></div> : null}
-      {recovery ? <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"><p>{recovery === "conflict" ? "Sharing changed elsewhere." : "Counselor eligibility or access may have changed."} Your unsaved changes and attempted selection are preserved.</p><p>Attempted recipients: {attemptedNames.length ? attemptedNames.join(", ") : "None"}.</p><button type="button" className="mt-2 underline" onClick={() => void refreshSharing()} disabled={lookupStatus === "loading"}>Reload sharing and eligible counselors</button>{lookupError ? <p>{lookupError}</p> : null}{refreshed ? <div className="mt-3"><p>Current recipients: {refreshed.recipients.length ? refreshed.recipients.map(({ counselor }) => `${counselor.firstName} ${counselor.lastName}`).join(", ") : "None"}.</p><p>Review the current recipients before choosing how to continue.</p><button type="button" className="mt-2 underline" onClick={() => { setShareVersion(refreshed.shareVersion); setBaselineIds(refreshed.recipients.map((item) => item.relationshipId)); setRecipientIds(refreshed.recipients.map((item) => item.relationshipId)); setRecovery(null); setRefreshed(null); }}>Use current recipients and review</button></div> : null}</div> : null}
+      {sharingUnavailable ? <p role="status" className="text-sm text-muted-foreground">{sharingAccessToken ? "Load current sharing information before saving sharing changes." : "Your account cannot manage sharing for this entry."}</p> : null}
+      {externalSharingChanged && initialSharing ? <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><p>Sharing changed while you were editing. Your draft and selected recipients are preserved.</p><p>Current recipients: {initialSharing.recipients.length ? initialSharing.recipients.map(({ counselor }) => `${counselor.firstName} ${counselor.lastName}`).join(", ") : "None"}.</p><p>Review your selection and the current recipients before continuing.</p><button type="button" className="mt-2 underline" onClick={() => { acceptBaseline(initialSharing, false); }}>Keep my selection and review</button><button type="button" className="ml-4 mt-2 underline" onClick={() => { acceptBaseline(initialSharing, true); }}>Use current recipients and review</button></div> : null}
+      {recovery ? <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"><p>{recovery === "conflict" ? "Sharing changed elsewhere." : "Counselor eligibility or access may have changed."} Your unsaved changes and attempted selection are preserved.</p><p>Attempted recipients: {attemptedNames.length ? attemptedNames.join(", ") : "None"}.</p><button type="button" className="mt-2 underline" onClick={() => void refreshSharing()} disabled={lookupStatus === "loading"}>Reload sharing and eligible counselors</button>{lookupError ? <p>{lookupError}</p> : null}{refreshed ? <div className="mt-3"><p>Current recipients: {refreshed.recipients.length ? refreshed.recipients.map(({ counselor }) => `${counselor.firstName} ${counselor.lastName}`).join(", ") : "None"}.</p><p>Review the current recipients before choosing how to continue.</p><button type="button" className="mt-2 underline" onClick={() => { acceptBaseline(refreshed, true); setRecovery(null); setRefreshed(null); }}>Use current recipients and review</button></div> : null}</div> : null}
 
       <div className="grid gap-5 sm:grid-cols-2">
         <label className="space-y-2 text-sm font-medium">
@@ -236,15 +248,19 @@ export function DiaryForm({
         <label className="space-y-2 text-sm font-medium">
           <span>Visibility</span>
           <select
-            value={values.visibility}
+            value={legacyVisibility ? diary?.visibility : values.visibility}
+            disabled={legacyVisibility || !sharingAccessToken}
             onChange={(event) => {
               const visibility = event.target.value as DiaryFormValues["visibility"];
+              if (!sharingAccessToken || legacyVisibility) return;
+              if (initialSharing && !baseline && visibility !== diary?.visibility) acceptBaseline(initialSharing, false);
               updateField("visibility", visibility);
               if (visibility === "COUNSELOR" && sharingAccessToken && lookupStatus === "idle") void loadCounselors();
+              if (visibility === "PRIVATE" && diary && !initialSharing) void loadInitialSharing?.();
             }}
             className="w-full rounded-lg border border-border bg-background px-3 py-2.5 font-normal outline-none focus:border-foreground focus:ring-2 focus:ring-foreground/10"
           >
-            {visibilityOptions.map((option) => (
+            {legacyVisibility ? <option value={diary?.visibility}>{diary?.visibility === "PUBLIC" ? "Public (legacy)" : "Organization (legacy)"}</option> : visibilityOptions.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
@@ -252,6 +268,7 @@ export function DiaryForm({
           </select>
         </label>
       </div>
+      {!sharingAccessToken ? <p className="text-sm text-muted-foreground">Sharing changes are available to clients only.</p> : null}
       {diary && visibilityChanged && values.visibility === "PRIVATE" ? <p className="text-sm text-muted-foreground">Saving privately removes counselor access.</p> : null}
 
       {sharingAccessToken && values.visibility === "COUNSELOR" ? (
@@ -264,7 +281,10 @@ export function DiaryForm({
           {lookupStatus === "loaded" && counselors?.length === 0 ? <p className="text-sm text-muted-foreground">No active eligible counselors are available. You can save this entry without sharing it with anyone.</p> : null}
           {lookupStatus === "loaded" ? counselors?.map(({ relationshipId, counselor }) => (
             <label key={relationshipId} className="flex items-center gap-3 text-sm">
-              <input type="checkbox" checked={recipientIds.includes(relationshipId)} onChange={(event) => setRecipientIds((current) => event.target.checked ? [...current, relationshipId] : current.filter((id) => id !== relationshipId))} />
+              <input type="checkbox" checked={recipientIds.includes(relationshipId)} onChange={(event) => {
+                if (initialSharing && !baseline) acceptBaseline(initialSharing, false);
+                setRecipientIds(event.target.checked ? [...recipientIds, relationshipId] : recipientIds.filter((id) => id !== relationshipId));
+              }} />
               <span>{counselor.firstName} {counselor.lastName}{counselor.username ? ` (@${counselor.username})` : ""}</span>
             </label>
           )) : null}
@@ -343,7 +363,7 @@ export function DiaryForm({
       ) : null}
 
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-        <Button type="submit" disabled={isSubmitting || sharingBlocked || externalSharingChanged || Boolean(recovery) || Boolean(requiresCounselorLookup && lookupStatus !== "loaded")} className="sm:min-w-36">
+        <Button type="submit" disabled={isSubmitting || sharingUnavailable || Boolean(recovery) || Boolean(requiresCounselorLookup && lookupStatus !== "loaded")} className="sm:min-w-36">
           {isSubmitting ? "Saving…" : submitLabel}
         </Button>
       </div>

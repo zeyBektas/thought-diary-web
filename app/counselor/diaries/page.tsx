@@ -71,7 +71,14 @@ function CounselorDiariesContent() {
       const page = await listCounselorDiaries(accessToken, { cursor });
       if (version === requestVersion.current) { setEntries((current) => [...current, ...page.entries]); setCursor(page.nextCursor); }
     } catch (requestError) {
-      if (version === requestVersion.current) setMoreError(requestError instanceof ApiError && requestError.status === 403 ? "Your counselor access is no longer active." : getErrorMessage(requestError));
+      if (version !== requestVersion.current) return;
+      if (requestError instanceof ApiError && requestError.status === 403) {
+        setEntries([]);
+        setCursor(null);
+        setError("Your counselor access is no longer active.");
+      } else {
+        setMoreError(getErrorMessage(requestError));
+      }
     } finally { loadingMoreRef.current = false; if (version === requestVersion.current) setLoadingMore(false); }
   }
 

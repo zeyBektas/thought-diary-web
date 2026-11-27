@@ -12,12 +12,13 @@ import { DiaryPage } from "@/components/diary/diary-page";
 import { Button } from "@/components/ui/button";
 import { createDiary } from "@/lib/api/diaries";
 import { listEmotions } from "@/lib/api/emotions";
+import { isClient } from "@/lib/auth/capabilities";
 import { getErrorMessage } from "@/lib/forms";
 import type { CreateDiaryInput, Emotion, UpdateDiaryInput } from "@/types/api";
 
 function NewDiaryContent() {
   const router = useRouter();
-  const { session } = useAuth();
+  const { currentUser, session } = useAuth();
   const [emotions, setEmotions] = useState<Emotion[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -71,8 +72,8 @@ function NewDiaryContent() {
       {!isLoading && !error ? (
         <div className="rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8">
           <DiaryForm
-            key={session?.user.id}
-            sharingAccessToken={session?.accessToken}
+            key={currentUser?.userId}
+            sharingAccessToken={isClient(currentUser) ? session?.accessToken : undefined}
             emotions={emotions}
             isSubmitting={isSubmitting}
             submitLabel="Save entry"

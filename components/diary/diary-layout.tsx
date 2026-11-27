@@ -7,7 +7,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { Button } from "@/components/ui/button";
 
 export function DiaryLayout({ children }: { children: ReactNode }) {
-  const { session, signOut } = useAuth();
+  const { currentUser, signOut } = useAuth();
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -30,7 +30,7 @@ export function DiaryLayout({ children }: { children: ReactNode }) {
               New entry
             </Link>
             <span className="hidden text-muted-foreground md:inline">
-              {session?.user.firstName}
+              {currentUser?.firstName}
             </span>
             <Button onClick={() => void signOut()} className="px-3 py-2 text-xs">
               Sign out

@@ -50,7 +50,7 @@ function RelationshipCard({ relationship, userId }: { relationship: Relationship
 }
 
 function CounselorDashboard() {
-  const { session, signOut } = useAuth();
+  const { currentUser, session, signOut } = useAuth();
   const [relationships, setRelationships] = useState<Relationship[]>([]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -120,7 +120,7 @@ function CounselorDashboard() {
           <Link href="/counselor/dashboard" className="font-semibold tracking-tight">Thought Diary</Link>
           <nav className="flex items-center gap-3" aria-label="Counselor navigation">
             <Link href="/counselor/diaries" className="hidden text-sm text-muted-foreground hover:text-foreground sm:inline">Shared diaries</Link>
-            <span className="hidden text-sm text-muted-foreground sm:inline">{session?.user.firstName}</span>
+            <span className="hidden text-sm text-muted-foreground sm:inline">{currentUser?.firstName}</span>
             <Button onClick={() => void signOut()} className="px-3 py-2 text-xs">Sign out</Button>
           </nav>
         </div>
@@ -128,7 +128,7 @@ function CounselorDashboard() {
       <main className="mx-auto max-w-6xl px-6 py-10 sm:py-14">
         <section className="rounded-3xl border border-border bg-card p-7 shadow-sm sm:p-10">
           <p className="text-sm font-medium uppercase tracking-[0.2em] text-muted-foreground">Counselor space</p>
-          <h1 className="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl">Welcome back, {session?.user.firstName}.</h1>
+          <h1 className="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl">Welcome back, {currentUser?.firstName}.</h1>
           <p className="mt-3 text-muted-foreground">Manage your client relationship requests and connections.</p>
         </section>
 
@@ -148,7 +148,7 @@ function CounselorDashboard() {
           {!loading && listError ? <div className="rounded-2xl border border-red-200 bg-red-50 px-6 py-5 text-sm text-red-800" role="alert"><p>{listError}</p><button type="button" className="mt-2 font-medium underline underline-offset-4" onClick={() => void loadRelationships()}>Try again</button></div> : null}
           {!loading && !listError ? <div className="space-y-10">{sections.map(({ status, title, empty }) => {
             const entries = relationships.filter((relationship) => relationship.status === status);
-            return <section key={status} aria-labelledby={`section-${status}`}><h2 id={`section-${status}`} className="text-xl font-semibold tracking-tight">{title}</h2>{entries.length ? <div className="mt-4 grid gap-4 md:grid-cols-2">{entries.map((relationship) => <RelationshipCard key={relationship.id} relationship={relationship} userId={session!.user.id} />)}</div> : <p className="mt-4 rounded-2xl border border-dashed border-border px-6 py-8 text-sm text-muted-foreground">{empty}</p>}</section>;
+            return <section key={status} aria-labelledby={`section-${status}`}><h2 id={`section-${status}`} className="text-xl font-semibold tracking-tight">{title}</h2>{entries.length ? <div className="mt-4 grid gap-4 md:grid-cols-2">{currentUser && entries.map((relationship) => <RelationshipCard key={relationship.id} relationship={relationship} userId={currentUser.userId} />)}</div> : <p className="mt-4 rounded-2xl border border-dashed border-border px-6 py-8 text-sm text-muted-foreground">{empty}</p>}</section>;
           })}</div> : null}
         </div>
       </main>

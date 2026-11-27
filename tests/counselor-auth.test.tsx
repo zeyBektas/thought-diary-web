@@ -1,6 +1,7 @@
+import { verifiedUser } from "./fixtures/current-user";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { RoleCode } from "@/types/api";
+import type { CurrentUserResponse, RoleCode } from "@/types/api";
 import { ApiError } from "@/lib/api/client";
 
 const mocks = vi.hoisted(() => ({
@@ -9,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   login: vi.fn(),
   listRelationships: vi.fn(),
   requestRelationship: vi.fn(),
-  auth: { session: null as null | { accessToken: string; user: { id: string; firstName: string; role: { code: RoleCode } } }, isAuthenticated: false, isLoading: false, signOut: vi.fn() },
+  auth: { session: null as null | { accessToken: string }, currentUser: null as CurrentUserResponse | null, isAuthenticated: false, isLoading: false, signOut: vi.fn() },
   redirect: null as string | null,
 }));
 
@@ -28,14 +29,14 @@ import LoginPage from "@/app/login/page";
 
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.auth = { session: null, isAuthenticated: false, isLoading: false, signOut: vi.fn() };
+  mocks.auth = { session: null, currentUser: null, isAuthenticated: false, isLoading: false, signOut: vi.fn() };
   mocks.redirect = null;
   mocks.listRelationships.mockResolvedValue([]);
 });
 afterEach(() => cleanup());
 
 function authenticate(role: RoleCode) {
-  mocks.auth = { session: { accessToken: "mock-token", user: { id: "mock-id", firstName: "Test", role: { code: role } } }, isAuthenticated: true, isLoading: false, signOut: vi.fn() };
+  mocks.auth = { session: { accessToken: "mock-token" }, currentUser: verifiedUser([role], role === "COUNSELOR"), isAuthenticated: true, isLoading: false, signOut: vi.fn() };
 }
 
 describe("counselor dashboard protection", () => {
@@ -47,10 +48,11 @@ describe("counselor dashboard protection", () => {
     expect(mocks.replace).not.toHaveBeenCalled();
   });
 
-  it.each(["CLIENT", "ADMIN"] as const)("redirects %s without rendering or fetching", async (role) => {
+  it.each(["CLIENT", "ADMIN"] as const)("denies %s without rendering or fetching", async (role) => {
     authenticate(role);
     render(<CounselorDashboardPage />);
-    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/dashboard"));
+    expect(await screen.findByText("You do not have access to this area.")).toBeTruthy();
+    expect(mocks.replace).not.toHaveBeenCalled();
     expect(screen.queryByRole("heading", { name: /welcome back/i })).toBeNull();
     expect(mocks.listRelationships).not.toHaveBeenCalled();
   });
@@ -180,7 +182,8 @@ describe("counselor dashboard relationships", () => {
 describe("login redirects", () => {
   async function submitLogin(role: RoleCode, redirect: string | null = null) {
     mocks.redirect = redirect;
-    mocks.login.mockResolvedValue({ user: { role: { code: role } } });
+    mocks.login.mockResolvedValue({ user: { role: { code: "CLIENT" } } });
+    mocks.signIn.mockResolvedValue(verifiedUser([role], role === "COUNSELOR"));
     render(<LoginPage />);
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "user@example.com" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "mock-password" } });

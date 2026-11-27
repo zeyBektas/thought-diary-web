@@ -13,14 +13,16 @@ import { Button } from "@/components/ui/button";
 import { getDiary, getDiaryShares, updateDiary } from "@/lib/api/diaries";
 import { listEmotions } from "@/lib/api/emotions";
 import { ApiError } from "@/lib/api/client";
+import { isClient } from "@/lib/auth/capabilities";
 import { getErrorMessage } from "@/lib/forms";
 import type { CreateDiaryInput, Diary, DiarySharingState, Emotion, UpdateDiaryInput } from "@/types/api";
 
 function EditDiaryContent() {
   const router = useRouter();
   const params = useParams<{ id: string }>();
-  const { session } = useAuth();
+  const { session, currentUser } = useAuth();
   const accessToken = session?.accessToken;
+  const sharingAccessToken = isClient(currentUser) ? accessToken : undefined;
   const [initialToken] = useState(accessToken);
   const [diary, setDiary] = useState<Diary | null>(null);
   const [emotions, setEmotions] = useState<Emotion[]>([]);
@@ -30,26 +32,33 @@ function EditDiaryContent() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
-  const [shareLoading, setShareLoading] = useState(true);
+  const [shareLoading, setShareLoading] = useState(false);
+  const sharingOpened = useRef(false);
   const shareRequestVersion = useRef(0);
 
   const loadSharing = useCallback(async () => {
-    if (!accessToken || !params.id) return;
+    if (!sharingAccessToken || !params.id) return;
+    sharingOpened.current = true;
     const version = ++shareRequestVersion.current;
     setShareLoading(true);
     setShareError(null);
     try {
-      const response = await getDiaryShares(accessToken, params.id);
-      if (version === shareRequestVersion.current) { setSharing(response); setSharingToken(accessToken); }
+      const response = await getDiaryShares(sharingAccessToken, params.id);
+      if (version !== shareRequestVersion.current) return;
+      setSharing(response);
+      setSharingToken(sharingAccessToken);
+      return response;
     } catch (requestError) {
       if (version === shareRequestVersion.current) setShareError(getErrorMessage(requestError));
     } finally {
       if (version === shareRequestVersion.current) setShareLoading(false);
     }
-  }, [params.id, accessToken]);
+  }, [params.id, sharingAccessToken]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => void loadSharing(), 0);
+    const timer = window.setTimeout(() => {
+      if (sharingOpened.current) void loadSharing();
+    }, 0);
     return () => { window.clearTimeout(timer); shareRequestVersion.current += 1; };
   }, [loadSharing]);
 
@@ -104,21 +113,22 @@ function EditDiaryContent() {
         </Link>
       }
     >
-      {isLoading || (!error && !sharing && shareLoading) ? <DiaryLoading /> : null}
+      {isLoading ? <DiaryLoading /> : null}
       {!isLoading && error ? <DiaryError message={error} /> : null}
-      {!isLoading && !error && !shareLoading && shareError ? (
+      {!isLoading && !error && sharingAccessToken && !shareLoading && shareError ? (
         <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 px-6 py-5 text-sm text-red-800">
           <p>Could not load sharing information: {shareError}</p>
           <button type="button" className="mt-2 font-medium underline" onClick={() => void loadSharing()}>Retry sharing information</button>
         </div>
       ) : null}
-      {!isLoading && !error && diary && sharing ? (
+      {!isLoading && !error && diary ? (
         <div className="rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8">
           <DiaryForm
             diary={diary}
-            initialSharing={sharing}
-            sharingBlocked={shareLoading || Boolean(shareError) || sharingToken !== accessToken}
-            sharingAccessToken={session?.accessToken}
+            initialSharing={sharingAccessToken ? sharing ?? undefined : undefined}
+            loadInitialSharing={loadSharing}
+            sharingBlocked={shareLoading || Boolean(shareError) || sharingToken !== sharingAccessToken}
+            sharingAccessToken={sharingAccessToken}
             emotions={emotions}
             isSubmitting={isSubmitting}
             submitLabel="Save changes"
@@ -132,10 +142,10 @@ function EditDiaryContent() {
 
 export default function EditDiaryPage() {
   const { id } = useParams<{ id: string }>();
-  const { session } = useAuth();
+  const { currentUser } = useAuth();
   return (
     <ProtectedRoute>
-      <EditDiaryContent key={`${id}:${session?.user.id ?? ""}`} />
+      <EditDiaryContent key={`${id}:${currentUser?.userId ?? ""}`} />
     </ProtectedRoute>
   );
 }

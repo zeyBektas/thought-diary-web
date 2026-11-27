@@ -1,13 +1,18 @@
+import { verifiedUser } from "./fixtures/current-user";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Diary, DiarySharingState, Emotion } from "@/types/api";
 
 const mocks = vi.hoisted(() => ({
-  id: "a", token: "token", userId: "owner", get: vi.fn(), shares: vi.fn(), emotions: vi.fn(), counselors: vi.fn(), update: vi.fn(), replace: vi.fn(),
+  id: "a", token: "token", isClient: true, userId: "owner", get: vi.fn(), shares: vi.fn(), emotions: vi.fn(), counselors: vi.fn(), update: vi.fn(), replace: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ id: mocks.id }), useRouter: () => ({ replace: mocks.replace }) }));
 vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
-vi.mock("@/components/auth/auth-provider", () => ({ useAuth: () => ({ session: { accessToken: mocks.token, user: { id: mocks.userId, firstName: "Client" } }, signOut: vi.fn() }) }));
+vi.mock("@/components/auth/auth-provider", () => ({ useAuth: () => ({
+  session: { accessToken: mocks.token },
+  currentUser: verifiedUser(mocks.isClient ? ["CLIENT"] : ["COUNSELOR"], false, mocks.userId),
+  signOut: vi.fn(),
+}) }));
 vi.mock("@/components/auth/protected-route", () => ({ ProtectedRoute: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock("@/lib/api/diaries", () => ({ getDiary: mocks.get, getDiaryShares: mocks.shares, updateDiary: mocks.update }));
 vi.mock("@/lib/api/emotions", () => ({ listEmotions: mocks.emotions }));
@@ -28,7 +33,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 beforeEach(() => {
-  vi.resetAllMocks(); mocks.id = "a"; mocks.token = "token"; mocks.userId = "owner";
+  vi.resetAllMocks(); mocks.id = "a"; mocks.token = "token"; mocks.userId = "owner"; mocks.isClient = true;
   mocks.emotions.mockResolvedValue([]);
   mocks.counselors.mockResolvedValue({ counselors: [ada, ben] });
   mocks.update.mockResolvedValue({});
@@ -45,7 +50,7 @@ describe("edit diary page sharing loading", () => {
     const view = render(<EditDiaryPage />);
     await waitFor(() => { expect(mocks.get).toHaveBeenCalledWith("token", "a"); expect(mocks.emotions).toHaveBeenCalledWith("token"); });
     mocks.token = "new-token"; view.rerender(<EditDiaryPage />);
-    await waitFor(() => expect(mocks.shares).toHaveBeenCalledWith("new-token", "a"));
+    expect(mocks.shares).not.toHaveBeenCalled();
     await act(async () => { if (pendingType === "diary") diaryRequest.resolve(entry("a")); else emotionRequest.resolve([]); });
     expect(await screen.findByDisplayValue("Diary a")).toBeTruthy();
     expect(mocks.get).toHaveBeenCalledTimes(1);
@@ -72,11 +77,13 @@ describe("edit diary page sharing loading", () => {
     mocks.get.mockImplementation((_token: string, id: string) => id === "a" ? diaryA.promise : diaryB.promise);
     mocks.shares.mockImplementation((_token: string, id: string) => id === "a" ? shareA.promise : shareB.promise);
     const view = render(<EditDiaryPage />);
-    await waitFor(() => { expect(mocks.get).toHaveBeenCalledWith("token", "a"); expect(mocks.shares).toHaveBeenCalledWith("token", "a"); });
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith("token", "a"));
     mocks.id = "b"; view.rerender(<EditDiaryPage />);
-    await waitFor(() => { expect(mocks.get).toHaveBeenCalledWith("token", "b"); expect(mocks.shares).toHaveBeenCalledWith("token", "b"); });
-    await act(async () => { shareB.resolve({ shareVersion: "version-b", recipients: [ben] }); diaryB.resolve(entry("b")); });
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith("token", "b"));
+    await act(async () => { diaryB.resolve(entry("b")); });
     fireEvent.click(await screen.findByRole("button", { name: "Load counselor options" }));
+    await act(async () => shareB.resolve({ shareVersion: "version-b", recipients: [ben] }));
+    expect(mocks.shares).toHaveBeenCalledExactlyOnceWith("token", "b");
     const benBox = await screen.findByRole("checkbox", { name: "Ben Counselor" }) as HTMLInputElement;
     expect(benBox.checked).toBe(true);
     await act(async () => { shareA.resolve({ shareVersion: "version-a", recipients: [ada] }); diaryA.reject(new Error("Late A error")); });
@@ -89,15 +96,17 @@ describe("edit diary page sharing loading", () => {
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith("token", "b", expect.objectContaining({ recipientRelationshipIds: [], shareVersion: "version-b" })));
   });
 
-  it("keeps existing sharing blocked until a failed initial share request is retried", async () => {
+  it("keeps content editable and recipient controls unavailable until a failed share request is retried", async () => {
     mocks.get.mockResolvedValue(entry("a"));
     mocks.shares.mockRejectedValueOnce(new Error("Share service unavailable")).mockResolvedValueOnce({ shareVersion: "retry-version", recipients: [ada] });
     render(<EditDiaryPage />);
-    expect((await screen.findByRole("alert")).textContent).toContain("Share service unavailable");
-    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Load counselor options" }));
+    expect(await screen.findByText(/Share service unavailable/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save changes" })).toHaveProperty("disabled", false);
+    expect(screen.queryByRole("checkbox")).toBeNull();
     expect(mocks.update).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Retry sharing information" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Load counselor options" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry counselor lookup" }));
     const checkbox = await screen.findByRole("checkbox", { name: "Ada Counselor" }) as HTMLInputElement;
     expect(checkbox.checked).toBe(true);
     expect((screen.getByPlaceholderText("Begin wherever you are…") as HTMLTextAreaElement).value).toBe("Diary a");
@@ -136,13 +145,13 @@ describe("edit diary page sharing loading", () => {
     expect(mocks.get).toHaveBeenCalledTimes(1);
   });
 
-  it("blocks saving after a refresh failure without removing the draft and can retry", async () => {
+  it("blocks sharing changes after a refresh failure without removing the draft and can retry", async () => {
     mocks.get.mockResolvedValue(entry("a"));
     mocks.shares.mockResolvedValueOnce({ shareVersion: "v1", recipients: [ada] }).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ shareVersion: "v1", recipients: [ada] });
-    const view = render(<EditDiaryPage />); fireEvent.click(await screen.findByRole("button", { name: "Load counselor options" })); await screen.findByRole("checkbox", { name: "Ada Counselor" });
+    const view = render(<EditDiaryPage />); fireEvent.click(await screen.findByRole("button", { name: "Load counselor options" })); fireEvent.click(await screen.findByRole("checkbox", { name: "Ada Counselor" }));
     fireEvent.change(screen.getByPlaceholderText("Begin wherever you are…"), { target: { value: "Keep this" } });
     mocks.token = "new-token"; view.rerender(<EditDiaryPage />);
-    expect((await screen.findByRole("alert")).textContent).toContain("offline");
+    expect(await screen.findByText(/offline/)).toBeTruthy();
     expect((screen.getByPlaceholderText("Begin wherever you are…") as HTMLTextAreaElement).value).toBe("Keep this");
     expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Retry sharing information" }));
@@ -163,4 +172,21 @@ describe("edit diary page sharing loading", () => {
     await act(async () => nextDiary.resolve(entry("a")));
     expect(await screen.findByDisplayValue("Diary a")).toBeTruthy();
   });
+});
+
+it.each(["PRIVATE", "ORGANIZATION", "PUBLIC", "COUNSELOR"] as const)("saves a non-client owner's %s content without requesting or changing sharing", async (visibility) => {
+  mocks.isClient = false;
+  mocks.get.mockResolvedValue({ ...entry("a"), visibility });
+  render(<EditDiaryPage />);
+  const editor = await screen.findByDisplayValue("Diary a");
+  expect(screen.getByLabelText("Visibility")).toHaveProperty("value", visibility);
+  expect(screen.getByLabelText("Visibility")).toHaveProperty("disabled", true);
+  expect(screen.getByText(/sharing changes are available to clients only/i)).toBeTruthy();
+  fireEvent.change(editor, { target: { value: "Content-only draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(mocks.update).toHaveBeenCalledExactlyOnceWith("token", "a", {
+    entryType: "FREE_JOURNAL", content: { text: "Content-only draft" }, primaryEmotionId: null,
+  }));
+  expect(mocks.shares).not.toHaveBeenCalled();
+  expect(mocks.counselors).not.toHaveBeenCalled();
 });

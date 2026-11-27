@@ -1,3 +1,4 @@
+import { verifiedUser } from "./fixtures/current-user";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ClientRelationships } from "@/components/relationships/client-relationships";
@@ -5,7 +6,10 @@ import type { Relationship } from "@/types/api";
 import { ApiError } from "@/lib/api/client";
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), respond: vi.fn(), revoke: vi.fn() }));
-vi.mock("@/components/auth/auth-provider", () => ({ useAuth: () => ({ session: { accessToken: "mock-token", user: { id: "client-id" } } }) }));
+vi.mock("@/components/auth/auth-provider", () => ({ useAuth: () => ({
+  session: { accessToken: "mock-token" },
+  currentUser: verifiedUser(["CLIENT"], false, "client-id"),
+}) }));
 vi.mock("@/lib/api/relationships", () => ({ listRelationships: mocks.list, respondToRelationship: mocks.respond, revokeRelationship: mocks.revoke }));
 
 const counselor = { id: "counselor-id", email: "counselor@example.com", firstName: "Alex", lastName: "Counselor", username: null, phone: null, status: "ACTIVE" as const, role: { code: "COUNSELOR" as const } };

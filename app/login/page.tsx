@@ -11,16 +11,7 @@ import { Button } from "@/components/ui/button";
 import { login } from "@/lib/api/auth";
 import { getErrorMessage, getFieldErrors } from "@/lib/forms";
 import { loginSchema, type LoginValues } from "@/schemas/auth";
-import type { RoleCode } from "@/types/api";
-
-function getRedirectPath(value: string | null, role: RoleCode) {
-  const fallback = role === "COUNSELOR" ? "/counselor/dashboard" : "/dashboard";
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\") || /[\u0000-\u001f\u007f]/.test(value)) return fallback;
-  const url = new URL(value, "http://localhost");
-  if (url.origin !== "http://localhost") return fallback;
-  if (role !== "COUNSELOR" && (url.pathname === "/counselor" || url.pathname.startsWith("/counselor/"))) return fallback;
-  return `${url.pathname}${url.search}${url.hash}`;
-}
+import { getLoginRedirect } from "@/lib/auth/redirect";
 
 function LoginForm() {
   const router = useRouter();
@@ -52,8 +43,8 @@ function LoginForm() {
 
     try {
       const response = await login(parsed.data);
-      signIn(response);
-      router.replace(getRedirectPath(searchParams.get("redirect"), response.user.role.code));
+      const currentUser = await signIn(response);
+      router.replace(getLoginRedirect(searchParams.get("redirect"), currentUser));
     } catch (error) {
       setFormError(getErrorMessage(error));
     } finally {

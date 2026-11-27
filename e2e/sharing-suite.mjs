@@ -29,6 +29,7 @@ export async function runSharingSuite({ browser, origin, backendUrl, accountPass
   async function save(page, id) {
     await page.getByRole('button', { name: 'Save changes' }).click();
     await page.waitForURL(`${origin}/diaries/${id}`);
+    await expect(page.getByRole('link', { name: 'Edit', exact: true })).toBeVisible();
   }
   async function edit(page, id) {
     await page.goto(`${origin}/diaries/${id}/edit`);
@@ -50,6 +51,18 @@ export async function runSharingSuite({ browser, origin, backendUrl, accountPass
     await expect(client.getByText('Request accepted.')).toBeVisible();
   }
   try {
+    step = 'dual-role navigation and ineligible counselor denial';
+    const dual = await login('dual-role@example.test', '/dashboard');
+    await expect(dual.getByRole('region', { name: 'Incoming requests' })).toBeVisible();
+    await dual.getByRole('link', { name: 'Counselor dashboard' }).click();
+    await expect(dual.getByRole('heading', { name: 'Welcome back, Dual.' })).toBeVisible();
+    const pending = await login('pending@example.test', '/dashboard');
+    await expect(pending.getByRole('link', { name: 'Counselor dashboard' })).toHaveCount(0);
+    await pending.goto(`${origin}/counselor/diaries`);
+    await expect(pending.getByText('You do not have access to this area.')).toBeVisible();
+    await expect(pending.getByRole('heading', { name: 'Shared diaries' })).toHaveCount(0);
+    console.log('PASS dual-role navigation and ineligible counselor denial');
+
     step = 'independent logins and relationships';
     const client = await login('client@example.test', '/dashboard');
     const counselorA = await login('counselor@example.test', '/counselor/dashboard');
@@ -97,18 +110,28 @@ export async function runSharingSuite({ browser, origin, backendUrl, accountPass
     expect((await api(counselorB, '/counselor/diaries')).body.entries.some((entry) => entry.id === id)).toBe(false);
     console.log('PASS selected counselor access and other counselor denial');
 
-    step = 'lookup failure and content-only save';
-    const before = (await api(client, `/diaries/${id}/shares`)).body;
+    step = 'content-only save: read the original sharing state';
+    const originalShares = await api(client, `/diaries/${id}/shares`);
+    step = `content-only save: original sharing state returned HTTP ${originalShares.status}`;
+    expect(originalShares.status).toBe(200);
+    const before = originalShares.body;
+    step = 'content-only save: open diary editor';
     await edit(client, id);
+    step = 'content-only save: observe failed counselor lookup';
     await client.route('**/relationships/shareable-counselors', (route) => route.fulfill({ status: 503, json: { message: 'Synthetic lookup failure' } }), { times: 1 });
     await client.getByRole('button', { name: 'Load counselor options' }).click();
     await expect(client.getByText(/Could not load eligible counselors/)).toBeVisible();
+    step = 'content-only save: submit unchanged sharing';
     await content(client).fill('Synthetic content-only edit');
     const patchRequest = client.waitForRequest((request) => request.method() === 'PATCH' && request.url().endsWith(`/diaries/${id}`));
     await save(client, id);
     const patch = (await patchRequest).postDataJSON();
+    step = 'content-only save: verify request omits sharing fields';
     expect(patch).not.toHaveProperty('visibility'); expect(patch).not.toHaveProperty('recipientRelationshipIds'); expect(patch).not.toHaveProperty('shareVersion');
-    expect((await api(client, `/diaries/${id}/shares`)).body).toEqual(before);
+    step = 'content-only save: verify persisted sharing is unchanged';
+    const savedShares = await api(client, `/diaries/${id}/shares`);
+    expect(savedShares.status).toBe(200);
+    expect(savedShares.body).toEqual(before);
     console.log('PASS content-only edit survives lookup failure and preserves sharing version');
 
     step = 'lookup retry and recipient removal';
@@ -201,8 +224,10 @@ export async function runSharingSuite({ browser, origin, backendUrl, accountPass
     await client.waitForURL(/\/login/);
     expect(await client.evaluate(() => sessionStorage.getItem('thought-diary.auth-session'))).toBeNull();
     console.log('PASS browser refresh-token rotation and logout');
-  } catch {
-    console.error(`Sharing scenario failed: ${step}.`);
+  } catch (error) {
+    // Do not print Playwright call logs or response bodies, which may contain secrets.
+    const kind = error instanceof Error ? error.name : 'UnknownError';
+    console.error(`Sharing scenario failed: ${step} (${kind}).`);
     throw new Error(`Sharing scenario failed: ${step}`);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));

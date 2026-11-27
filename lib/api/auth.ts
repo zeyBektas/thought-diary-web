@@ -5,7 +5,6 @@ import type {
   RegisterInput,
 } from "@/types/api";
 import { apiFetch } from "./client";
-import { authenticatedFetch } from "./authenticated";
 
 export function register(input: RegisterInput) {
   return apiFetch<AuthResponse>("/auth/register", {
@@ -36,5 +35,6 @@ export function logout(refreshToken: string) {
 }
 
 export function getCurrentUser(accessToken: string) {
-  return authenticatedFetch<CurrentUserResponse>("/auth/me", { accessToken });
+  // Identity reconciliation owns the retry boundary after token rotation.
+  return apiFetch<CurrentUserResponse>("/auth/me", { accessToken });
 }
