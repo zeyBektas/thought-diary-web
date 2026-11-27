@@ -10,6 +10,7 @@ import { chromium } from '@playwright/test';
 import { runCounselorApplicationSuite } from './counselor-application-suite.mjs';
 import { runAdminCounselorReviewSuite } from './admin-counselor-review-suite.mjs';
 import { runAdminOrganizationSuite } from './admin-organization-suite.mjs';
+import { runOrganizationContextSuite } from './organization-context-suite.mjs';
 import { runSharingSuite } from './sharing-suite.mjs';
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -144,6 +145,9 @@ try {
       ['review-applicant@example.test', ['CLIENT'], 'Review Applicant', false],
       ['legacy-admin@example.test', ['ADMIN'], 'Legacy Admin', false],
       ['org-admin@example.test', ['CLIENT'], 'Organization Admin', false],
+      ['context-none@example.test', ['CLIENT'], 'Personal Context', false],
+      ['context-single@example.test', ['CLIENT'], 'Single Context', false],
+      ['context-multiple@example.test', ['COUNSELOR'], 'Multiple Context', true],
     ]) {
       const id = assignments[0] === 'PLATFORM_ADMIN' ? adminId : randomUUID();
       await client.query(`INSERT INTO users (id, email, "firstName", "lastName", "passwordHash", "roleId", status, "createdAt", "updatedAt") VALUES ($1, $2, $3, 'User', $4, $5, 'ACTIVE', NOW(), NOW())`, [id, email, firstName, hash, roles.get(assignments[0])]);
@@ -195,6 +199,7 @@ try {
     ['browser sharing suite', runSharingSuite],
     ['browser admin counselor review suite', runAdminCounselorReviewSuite],
     ['browser admin organization suite', runAdminOrganizationSuite],
+    ['browser organization context suite', runOrganizationContextSuite],
   ]) {
     if (interrupted) throw new Error('Interrupted.');
     try {

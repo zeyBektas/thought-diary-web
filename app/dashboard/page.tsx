@@ -10,6 +10,7 @@ import { ProtectedRoute } from "@/components/auth/protected-route";
 import { DiaryCard } from "@/components/diary/diary-card";
 import { DiaryError, DiaryLoading } from "@/components/diary/diary-loading";
 import { DiaryLayout } from "@/components/diary/diary-layout";
+import { OrganizationSelector } from "@/components/organizations/organization-selector";
 import { ClientRelationships } from "@/components/relationships/client-relationships";
 import { listDiaries } from "@/lib/api/diaries";
 import { listEmotions } from "@/lib/api/emotions";
@@ -49,6 +50,7 @@ function DashboardContent() {
   return (
     <DiaryLayout>
       <main className="mx-auto max-w-6xl px-6 py-10 sm:py-14">
+        <OrganizationSelector />
         <section className="rounded-3xl border border-border bg-card p-7 shadow-sm sm:p-10">
           <p className="text-sm font-medium uppercase tracking-[0.2em] text-muted-foreground">
             Your reflection space

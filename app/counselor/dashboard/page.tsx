@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { useAuth } from "@/components/auth/auth-provider";
 import { FormField } from "@/components/auth/form-field";
 import { ProtectedRoute } from "@/components/auth/protected-route";
+import { OrganizationSelector } from "@/components/organizations/organization-selector";
 import { Button } from "@/components/ui/button";
 import { listRelationships, requestRelationship } from "@/lib/api/relationships";
 import { getErrorMessage } from "@/lib/forms";
@@ -127,6 +128,7 @@ function CounselorDashboard() {
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-6 py-10 sm:py-14">
+        <OrganizationSelector counselor />
         <section className="rounded-3xl border border-border bg-card p-7 shadow-sm sm:p-10">
           <p className="text-sm font-medium uppercase tracking-[0.2em] text-muted-foreground">Counselor space</p>
           <h1 className="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl">Welcome back, {currentUser?.firstName}.</h1>
@@ -148,7 +150,7 @@ function CounselorDashboard() {
 
         <section className="mt-10 rounded-2xl border border-border bg-card p-6 shadow-sm" aria-labelledby="request-heading">
           <h2 id="request-heading" className="text-xl font-semibold tracking-tight">Request a relationship</h2>
-          <p className="mt-2 text-sm text-muted-foreground">Enter the client ID (UUID) provided by your client.</p>
+          <p className="mt-2 text-sm text-muted-foreground">New requests here are independent. Enter the client ID (UUID) provided by your client.</p>
           <form onSubmit={handleSubmit} className="mt-5 space-y-4" noValidate>
             <FormField id="clientId" name="clientId" label="Client ID (UUID)" value={clientId} onChange={(event) => { setClientId(event.target.value); setFieldError(undefined); setFormError(null); setSuccess(null); }} error={fieldError} autoComplete="off" />
             {formError ? <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800" role="alert">{formError}</p> : null}

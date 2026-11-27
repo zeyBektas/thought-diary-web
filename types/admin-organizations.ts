@@ -1,14 +1,8 @@
-export type OrganizationStatus = "ACTIVE" | "SUSPENDED";
+import type { Organization } from "./organizations";
 
-export interface AdminOrganization {
-  id: string;
-  name: string;
-  description: string | null;
-  website: string | null;
-  logoUrl: string | null;
-  status: OrganizationStatus;
-  createdAt: string;
-  updatedAt: string;
+export type { OrganizationStatus } from "./organizations";
+
+export interface AdminOrganization extends Organization {
   suspendedAt: string | null;
   suspendedById: string | null;
   suspensionReason: string | null;

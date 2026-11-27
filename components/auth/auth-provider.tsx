@@ -86,6 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       currentUser,
       identityIssue,
       sessionGeneration: snapshot?.sessionGeneration ?? 0,
+      identityRevision: snapshot?.identityRevision ?? 0,
       isLoading: snapshot === null || Boolean(session && !currentUser && !identityIssue),
       isAuthenticated: session !== null,
       retryIdentity: reconcileSession,

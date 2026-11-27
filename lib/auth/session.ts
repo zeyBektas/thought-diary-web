@@ -106,6 +106,7 @@ export function readVerifiedIdentity() {
     currentUser: verified && isCurrent(verified.scope) ? verified.user : null,
     identityIssue: issue,
     sessionGeneration,
+    identityRevision,
   };
 }
 

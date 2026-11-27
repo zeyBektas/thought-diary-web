@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { AuthProvider } from "@/components/auth/auth-provider";
+import { OrganizationContextProvider } from "@/components/organizations/organization-context-provider";
 
 export const metadata: Metadata = {
   title: "Thought Diary",
@@ -15,7 +16,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body>
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider><OrganizationContextProvider>{children}</OrganizationContextProvider></AuthProvider>
       </body>
     </html>
   );
