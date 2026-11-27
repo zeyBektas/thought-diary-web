@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { runCounselorApplicationSuite } from './counselor-application-suite.mjs';
 import { runAdminCounselorReviewSuite } from './admin-counselor-review-suite.mjs';
+import { runAdminOrganizationSuite } from './admin-organization-suite.mjs';
 import { runSharingSuite } from './sharing-suite.mjs';
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -155,7 +156,7 @@ try {
       if (email === 'org-admin@example.test') {
         const organizationId = randomUUID();
         await client.query('INSERT INTO organizations (id, name, "createdAt", "updatedAt") VALUES ($1, $2, NOW(), NOW())', [organizationId, 'Synthetic review denial']);
-        await client.query('INSERT INTO organization_memberships (id, "organizationId", "userId", permission, "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, NOW(), NOW())', [randomUUID(), organizationId, id, 'ORG_ADMIN']);
+        await client.query('INSERT INTO organization_memberships (id, "organizationId", "userId", permission, "acceptedAt", "createdAt", "updatedAt") VALUES ($1, $2, $3, $4, NOW(), NOW(), NOW())', [randomUUID(), organizationId, id, 'ORG_ADMIN']);
       }
     }
   } finally { await client.end(); }
@@ -193,6 +194,7 @@ try {
     ['browser counselor application suite', runCounselorApplicationSuite],
     ['browser sharing suite', runSharingSuite],
     ['browser admin counselor review suite', runAdminCounselorReviewSuite],
+    ['browser admin organization suite', runAdminOrganizationSuite],
   ]) {
     if (interrupted) throw new Error('Interrupted.');
     try {

@@ -135,9 +135,14 @@ function CounselorDashboard() {
             Professional profile
           </Link>
           {isPlatformAdmin(currentUser) && (
-            <Link href="/admin/counselors" className="mt-4 ml-4 inline-block text-sm font-medium underline underline-offset-4">
-              Counselor review
-            </Link>
+            <>
+              <Link href="/admin/counselors" className="mt-4 ml-4 inline-block text-sm font-medium underline underline-offset-4">
+                Counselor review
+              </Link>
+              <Link href="/admin/organizations" className="mt-4 ml-4 inline-block text-sm font-medium underline underline-offset-4">
+                Organization management
+              </Link>
+            </>
           )}
         </section>
 
