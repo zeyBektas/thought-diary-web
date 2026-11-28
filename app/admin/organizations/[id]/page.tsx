@@ -202,6 +202,8 @@ function OrganizationDetail({ id }: { id: string }) {
     {organization && <>
       <OrganizationFields organization={organization} />
       <div className="flex flex-wrap gap-3 border-t border-border pt-5">
+        {organization.status === "ACTIVE" && <Link className="inline-flex items-center px-2 text-sm font-medium underline underline-offset-4"
+          href={`${organizationAdminPath}/${id}/members`}>Members</Link>}
         <Button disabled={busy || !!confirmation} onClick={() => prepare(action)}>{decisions[action].label}</Button>
         <Button className="border border-border bg-card text-foreground" disabled={busy || !!confirmation} onClick={() => {
           setNotice(null);

@@ -23,8 +23,8 @@ export function createAdminOrganization(body: CreateOrganizationInput) {
   return authenticatedFetch<AdminOrganization>(organizationAdminPath, { method: "POST", body, replayAfterRefresh: false });
 }
 
-export async function getAdminOrganization(id: string) {
-  return authenticatedFetch<AdminOrganization>(detailPath(id), { cache: "no-store" });
+export async function getAdminOrganization(id: string, signal?: AbortSignal) {
+  return authenticatedFetch<AdminOrganization>(detailPath(id), { cache: "no-store", ...(signal && { signal }) });
 }
 
 async function decide(id: string, action: "suspend" | "reactivate", body: OrganizationDecisionInput) {

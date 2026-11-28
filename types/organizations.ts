@@ -20,7 +20,7 @@ interface OrganizationSummary {
   deletedAt: string | null;
 }
 
-export interface OrganizationMembership {
+export interface MembershipEpisode {
   id: string;
   organizationId: string;
   userId: string;
@@ -32,6 +32,13 @@ export interface OrganizationMembership {
   joinedAt: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DirectoryMembership extends MembershipEpisode {
+  user: { firstName: string; lastName: string; username: string | null };
+}
+
+export interface OrganizationMembership extends MembershipEpisode {
   organization: OrganizationSummary;
 }
 

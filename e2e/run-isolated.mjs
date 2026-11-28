@@ -11,6 +11,7 @@ import { runCounselorApplicationSuite } from './counselor-application-suite.mjs'
 import { runAdminCounselorReviewSuite } from './admin-counselor-review-suite.mjs';
 import { runAdminOrganizationSuite } from './admin-organization-suite.mjs';
 import { runOrganizationContextSuite } from './organization-context-suite.mjs';
+import { runOrganizationMembershipSuite } from './organization-membership-suite.mjs';
 import { runSharingSuite } from './sharing-suite.mjs';
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -148,6 +149,10 @@ try {
       ['context-none@example.test', ['CLIENT'], 'Personal Context', false],
       ['context-single@example.test', ['CLIENT'], 'Single Context', false],
       ['context-multiple@example.test', ['COUNSELOR'], 'Multiple Context', true],
+      ['directory-admin@example.test', ['CLIENT'], 'Directory Admin', false],
+      ['directory-peer@example.test', ['CLIENT'], 'Directory Peer', false],
+      ['directory-member@example.test', ['COUNSELOR'], 'Directory Member', true],
+      ['directory-owner@example.test', ['CLIENT'], 'Directory Owner', false],
     ]) {
       const id = assignments[0] === 'PLATFORM_ADMIN' ? adminId : randomUUID();
       await client.query(`INSERT INTO users (id, email, "firstName", "lastName", "passwordHash", "roleId", status, "createdAt", "updatedAt") VALUES ($1, $2, $3, 'User', $4, $5, 'ACTIVE', NOW(), NOW())`, [id, email, firstName, hash, roles.get(assignments[0])]);
@@ -200,6 +205,7 @@ try {
     ['browser admin counselor review suite', runAdminCounselorReviewSuite],
     ['browser admin organization suite', runAdminOrganizationSuite],
     ['browser organization context suite', runOrganizationContextSuite],
+    ['browser organization membership suite', runOrganizationMembershipSuite],
   ]) {
     if (interrupted) throw new Error('Interrupted.');
     try {

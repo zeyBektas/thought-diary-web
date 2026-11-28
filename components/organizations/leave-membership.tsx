@@ -1,0 +1,66 @@
+"use client";
+
+import { useCallback, useState, type FormEvent } from "react";
+import { organizationErrorStatus } from "@/components/admin/organization-controls";
+import { Button } from "@/components/ui/button";
+import { leaveOrganizationMembership, listMyOrganizationMemberships } from "@/lib/api/organizations";
+import { eligibleOrganizationMemberships } from "@/lib/organizations/memberships";
+import type { ValidatedOrganizationContext } from "@/types/organizations";
+import { MembershipConfirmation } from "./membership-confirmation";
+import { useOrganizationContext } from "./organization-context-provider";
+import { useMembershipOperation } from "./use-membership-operation";
+
+export type LeaveNotice = { success: boolean; text: string };
+
+export function LeaveMembership({ context, report }: { context: ValidatedOrganizationContext; report: (notice: LeaveNotice | null) => void }) {
+  const model = useOrganizationContext();
+  const isCurrentContext = model?.isCurrentContext;
+  const checkContext = useCallback(() => !!isCurrentContext?.(context), [context, isCurrentContext]);
+  const { run, pending } = useMembershipOperation(false, checkContext);
+  const [open, setOpen] = useState(false);
+  const { membership, organization } = context;
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!open || pending || !model) return;
+    void run(async ({ current, signal }) => {
+      try {
+        // The endpoint acts on the caller's current episode, not an episode ID in the request.
+        const episodes = await listMyOrganizationMemberships(signal);
+        if (!current()) return;
+        const latest = eligibleOrganizationMemberships(episodes, membership.userId).find((item) => item.organizationId === organization.id);
+        if (latest?.id !== membership.id) {
+          setOpen(false);
+          report({ success: false, text: "Your membership changed. Review your current organization before confirming again." });
+          await model.refreshMemberships();
+          return;
+        }
+        const result = await leaveOrganizationMembership(organization.id);
+        if (!current()) return;
+        if (result.id !== membership.id || result.userId !== membership.userId || result.organizationId !== organization.id ||
+            result.status !== "LEFT" || !result.leftAt) throw new Error("Unexpected leave response.");
+      } catch (error) {
+        if (!current()) return;
+        const status = organizationErrorStatus(error);
+        setOpen(false);
+        report({ success: false, text: status === 403 || status === 404
+          ? "This membership is no longer available to leave."
+          : "Leaving could not be confirmed. Check your current membership before trying again." });
+        await model.refreshMemberships();
+        return;
+      }
+      model.clearOrganization();
+      report({ success: true, text: "You left the organization. Your personal work is unchanged." });
+      await model.refreshMemberships();
+    });
+  }
+
+  return <>
+    <Button className="border border-border bg-card px-3 text-foreground" disabled={pending} onClick={() => { report(null); setOpen(true); }}>
+      Leave organization
+    </Button>
+    {open && <MembershipConfirmation action="leave" title={`Leave ${organization.name}`} pending={pending}
+      impact="Leaving revokes your organization-scoped relationships and diary-sharing grants. Independent relationships and grants are not changed. Rejoining creates a new membership and does not restore what was revoked."
+      onCancel={() => setOpen(false)} onSubmit={submit} />}
+  </>;
+}

@@ -32,6 +32,7 @@ interface OrganizationContextValue {
   selectOrganization: (id: string) => Promise<void>;
   refreshMemberships: () => Promise<void>;
   clearOrganization: () => void;
+  isCurrentContext: (context: ValidatedOrganizationContext) => boolean;
 }
 
 const OrganizationContext = createContext<OrganizationContextValue | null>(null);
@@ -166,6 +167,8 @@ export function OrganizationContextProvider({ children }: { children: ReactNode 
   const view = snapshot?.scope === scope ? snapshot : null;
   const choices = view?.choices ?? emptyChoices;
   const selection: Selection = view?.selection ?? { phase: scope ? "discovering" : "inactive" };
+  const isCurrentContext = useCallback((context: ValidatedOrganizationContext) =>
+    scope !== null && generation.current === context.generation && isVerified(scope), [scope]);
 
   const selectOrganization = async (id: string) => {
     if (!scope) return;
@@ -184,7 +187,7 @@ export function OrganizationContextProvider({ children }: { children: ReactNode 
     operation.publish(choices, { phase: "personal" });
   };
 
-  return <OrganizationContext.Provider value={{ choices, selection, selectOrganization, refreshMemberships, clearOrganization }}>
+  return <OrganizationContext.Provider value={{ choices, selection, selectOrganization, refreshMemberships, clearOrganization, isCurrentContext }}>
     {children}
   </OrganizationContext.Provider>;
 }
