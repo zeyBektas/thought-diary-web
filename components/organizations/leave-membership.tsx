@@ -5,6 +5,7 @@ import { organizationErrorStatus } from "@/components/admin/organization-control
 import { Button } from "@/components/ui/button";
 import { leaveOrganizationMembership, listMyOrganizationMemberships } from "@/lib/api/organizations";
 import { eligibleOrganizationMemberships } from "@/lib/organizations/memberships";
+import { membershipConflictCode, membershipConflictMessage } from "@/lib/organizations/governance";
 import type { ValidatedOrganizationContext } from "@/types/organizations";
 import { MembershipConfirmation } from "./membership-confirmation";
 import { useOrganizationContext } from "./organization-context-provider";
@@ -25,27 +26,30 @@ export function LeaveMembership({ context, report }: { context: ValidatedOrganiz
     if (!open || pending || !model) return;
     void run(async ({ current, signal }) => {
       try {
-        // The endpoint acts on the caller's current episode, not an episode ID in the request.
         const episodes = await listMyOrganizationMemberships(signal);
         if (!current()) return;
         const latest = eligibleOrganizationMemberships(episodes, membership.userId).find((item) => item.organizationId === organization.id);
-        if (latest?.id !== membership.id) {
+        if (latest?.id !== membership.id || latest.revision !== membership.revision) {
           setOpen(false);
           report({ success: false, text: "Your membership changed. Review your current organization before confirming again." });
           await model.refreshMemberships();
           return;
         }
-        const result = await leaveOrganizationMembership(organization.id);
+        const result = await leaveOrganizationMembership(organization.id, { membershipId: membership.id, expectedRevision: membership.revision });
         if (!current()) return;
         if (result.id !== membership.id || result.userId !== membership.userId || result.organizationId !== organization.id ||
-            result.status !== "LEFT" || !result.leftAt) throw new Error("Unexpected leave response.");
+            result.status !== "LEFT" || result.revision !== membership.revision + 1 || !result.leftAt) throw new Error("Unexpected leave response.");
       } catch (error) {
         if (!current()) return;
         const status = organizationErrorStatus(error);
         setOpen(false);
-        report({ success: false, text: status === 403 || status === 404
+        if (membershipConflictCode(error) === "LAST_EFFECTIVE_ORG_ADMIN") {
+          report({ success: false, text: "Another effective Organization Admin must be assigned before you can leave." });
+          return;
+        }
+        report({ success: false, text: membershipConflictMessage(error) ?? (status === 403 || status === 404
           ? "This membership is no longer available to leave."
-          : "Leaving could not be confirmed. Check your current membership before trying again." });
+          : "Leaving could not be confirmed. Check your current membership before trying again.") });
         await model.refreshMemberships();
         return;
       }
@@ -60,7 +64,7 @@ export function LeaveMembership({ context, report }: { context: ValidatedOrganiz
       Leave organization
     </Button>
     {open && <MembershipConfirmation action="leave" title={`Leave ${organization.name}`} pending={pending}
-      impact="Leaving revokes your organization-scoped relationships and diary-sharing grants. Independent relationships and grants are not changed. Rejoining creates a new membership and does not restore what was revoked."
+      impact="Leaving revokes your organization-scoped relationships and diary-sharing grants. Independent relationships and those in other organizations are not changed. Rejoining creates a new membership and does not restore what was revoked."
       onCancel={() => setOpen(false)} onSubmit={submit} />}
   </>;
 }

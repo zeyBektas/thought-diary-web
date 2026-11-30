@@ -1,13 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { OrganizationDate, organizationErrorStatus } from "@/components/admin/organization-controls";
 import { useAuth } from "@/components/auth/auth-provider";
+import { FormField } from "@/components/auth/form-field";
 import { DiaryError } from "@/components/diary/diary-loading";
 import { Button } from "@/components/ui/button";
 import { getAdminOrganization, isOrganizationId } from "@/lib/api/admin-organizations";
-import { decideOrganizationMembership, getOrganizationMembership, listOrganizationMembers } from "@/lib/api/organizations";
+import { admitOrganizationMember, changeOrganizationPermission, decideOrganizationMembership, getOrganizationMembership, listOrganizationMembers } from "@/lib/api/organizations";
+import { isPlatformAdmin } from "@/lib/auth/capabilities";
+import { membershipConflictCode, membershipConflictMessage } from "@/lib/organizations/governance";
 import { organizationReasonSchema } from "@/schemas/admin-organization";
 import type { DirectoryMembership, MembershipEpisode, MembershipStatus, ValidatedOrganizationContext } from "@/types/organizations";
 import { MembershipConfirmation } from "./membership-confirmation";
@@ -15,20 +18,30 @@ import { useOrganizationContext } from "./organization-context-provider";
 import { OrganizationSelector } from "./organization-selector";
 import { useMembershipOperation, type MembershipOperation } from "./use-membership-operation";
 
-type Decision = "suspend" | "remove";
+type Decision = "suspend" | "remove" | "promote" | "demote";
 type Confirmation = { action: Decision; member: DirectoryMembership };
-type Notice = { kind: "success" | "error"; text: string };
+type Notice = { kind: "success" | "error"; text: string; staffing?: boolean };
 type Unavailable = "forbidden" | "unavailable";
 type Roster = { phase: "loading" | "error" | "suspended" } | {
   phase: "ready"; organization: { name: string }; members: DirectoryMembership[];
 };
 
 const statuses: Record<MembershipStatus, string> = { ACTIVE: "Active", SUSPENDED: "Suspended", LEFT: "Left", REMOVED: "Removed" };
-const labels = { suspend: "Suspend", remove: "Remove" };
+const labels = { suspend: "Suspend", remove: "Remove", promote: "Promote", demote: "Demote" };
 const secondary = "border border-border bg-card px-3 text-foreground";
-const impact = "This revokes organization-scoped relationships and diary-sharing grants involving this member. Independent relationships and grants are not changed.";
+const lifecycleImpact = "This revokes organization-scoped relationships and diary-sharing grants involving this member. Independent relationships and those in other organizations are not changed.";
+const impacts: Record<Decision, string> = {
+  suspend: `This suspends the membership. ${lifecycleImpact}`,
+  remove: `This ends the membership. ${lifecycleImpact}`,
+  promote: "This assigns Organization Admin privileges in this organization. It does not grant access to diary content or change relationships or diary-sharing grants.",
+  demote: "The membership stays active and its permission changes to Member. Relationships and diary-sharing grants are unchanged.",
+};
 
 function canDecide(member: MembershipEpisode, platform: boolean, action: Decision) {
+  if (action === "promote" || action === "demote") {
+    return platform && member.status === "ACTIVE" && member.acceptedAt !== null &&
+      member.permission === (action === "promote" ? "MEMBER" : "ORG_ADMIN");
+  }
   if (!platform && member.permission === "ORG_ADMIN") return false;
   return member.status === "ACTIVE" || (action === "remove" && member.status === "SUSPENDED");
 }
@@ -55,9 +68,12 @@ function MemberRow({ member, platform, pending, prepare }: {
       {member.removedAt && <div><dt className="text-muted-foreground">Removed on</dt><dd><OrganizationDate value={member.removedAt} /></dd></div>}
     </dl>
     <div className="flex flex-wrap gap-2">
-      {(["suspend", "remove"] as const).filter((action) => canDecide(member, platform, action)).map((action) =>
+      {(["suspend", "remove", "promote", "demote"] as const).filter((action) => canDecide(member, platform, action)).map((action) =>
         <Button key={action} className={secondary} aria-label={`${labels[action]} ${name}`} disabled={pending}
           onClick={() => prepare(action, member)}>{labels[action]}</Button>)}
+      {platform && <Link prefetch={false} className="self-center text-sm font-medium underline underline-offset-4"
+        aria-label={`View history for ${name}, episode ${member.id}`}
+        href={`/admin/organizations/${member.organizationId}/members/${member.id}/history`}>History</Link>}
     </div>
   </li>;
 }
@@ -79,6 +95,9 @@ function Directory({ id, platform, context, block, report, drafts }: {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [reason, setReason] = useState("");
   const [reasonError, setReasonError] = useState<string>();
+  const [admission, setAdmission] = useState({ userId: "", reason: "" });
+  const [admissionErrors, setAdmissionErrors] = useState<{ userId?: string; reason?: string }>({});
+  const admissionId = useId();
 
   const load = useCallback(async ({ current, signal }: MembershipOperation) => {
     if (!current()) return;
@@ -113,9 +132,10 @@ function Directory({ id, platform, context, block, report, drafts }: {
     setConfirmation(null);
     setRoster({ phase: "loading" });
     if (status === 403) { block("forbidden"); return; }
-    report({ kind: "error", text: status === 404 ? "This membership episode is unavailable."
+    report({ kind: "error", staffing: membershipConflictCode(error) === "LAST_EFFECTIVE_ORG_ADMIN",
+      text: membershipConflictMessage(error) ?? (status === 404 ? "This membership episode is unavailable."
       : status === 409 ? "The membership changed. Review its latest status before confirming again."
-      : "The result could not be confirmed. Review the latest membership before confirming again." });
+      : "The result could not be confirmed. Review the latest membership before confirming again.") });
     if (status !== 404) {
       try {
         await getOrganizationMembership(id, target.id, operation.signal);
@@ -165,11 +185,17 @@ function Directory({ id, platform, context, block, report, drafts }: {
     if (!parsed.success) { setReasonError(parsed.error.issues[0]?.message); return; }
     void run(async (operation) => {
       setReasonError(undefined);
+      const nextPermission = action === "promote" ? "ORG_ADMIN" : action === "demote" ? "MEMBER" : null;
       try {
-        const result = await decideOrganizationMembership(id, member.id, action, parsed.data);
+        const decision = { reason: parsed.data, expectedRevision: member.revision };
+        const result = action === "suspend" || action === "remove"
+          ? await decideOrganizationMembership(id, member.id, action, decision)
+          : await changeOrganizationPermission(id, member.id, { ...decision, permission: action === "promote" ? "ORG_ADMIN" : "MEMBER" });
         if (!operation.current()) return;
         if (result.id !== member.id || result.organizationId !== id || result.userId !== member.userId ||
-            result.status !== (action === "suspend" ? "SUSPENDED" : "REMOVED")) throw new Error("Unexpected membership transition.");
+            result.revision !== member.revision + 1 ||
+            (nextPermission ? result.status !== member.status || result.permission !== nextPermission
+              : result.status !== (action === "suspend" ? "SUSPENDED" : "REMOVED"))) throw new Error("Unexpected membership transition.");
       } catch (error) {
         if (!operation.current()) return;
         if (organizationErrorStatus(error) === 400) { setReasonError("The reason was not accepted. Check it and try again."); return; }
@@ -178,10 +204,12 @@ function Directory({ id, platform, context, block, report, drafts }: {
       }
       drafts.delete(draftKey(action, member));
       setConfirmation(null);
-      report({ kind: "success", text: `Membership ${action === "suspend" ? "suspended" : "removed"}. Organization-scoped relationships and grants were revoked.` });
+      report({ kind: "success", text: nextPermission
+        ? `Membership permission changed to ${nextPermission === "ORG_ADMIN" ? "Organization Admin" : "Member"}. Membership remains active.`
+        : `Membership ${action === "suspend" ? "suspended" : "removed"}. Organization-scoped relationships and grants were revoked.` });
       if (member.userId === currentUser?.userId && model) {
         const selection = model.selection;
-        if (selection.phase === "active" && selection.context.membership.id === member.id && model.isCurrentContext(selection.context)) {
+        if (!nextPermission && selection.phase === "active" && selection.context.membership.id === member.id && model.isCurrentContext(selection.context)) {
           model.clearOrganization();
         }
         void model.refreshMemberships();
@@ -190,12 +218,62 @@ function Directory({ id, platform, context, block, report, drafts }: {
     });
   }
 
+  function submitAdmission(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!platform || pending || roster.phase !== "ready") return;
+    const userId = admission.userId.trim().toLowerCase();
+    const parsed = organizationReasonSchema.safeParse(admission.reason);
+    const errors = {
+      userId: isOrganizationId(userId) ? undefined : "Enter a valid user UUID.",
+      reason: parsed.success ? undefined : parsed.error.issues[0]?.message,
+    };
+    setAdmissionErrors(errors);
+    if (errors.userId || !parsed.success) return;
+    void run(async (operation) => {
+      report(null);
+      try {
+        const member = await admitOrganizationMember(id, { userId, reason: parsed.data });
+        if (!operation.current()) return;
+        if (member.organizationId !== id || member.userId !== userId || member.status !== "ACTIVE" ||
+            member.permission !== "MEMBER" || !member.acceptedAt || member.revision !== 1) throw new Error("Unexpected admission response.");
+      } catch (error) {
+        if (!operation.current()) return;
+        const status = organizationErrorStatus(error);
+        if (status === 403) { block("forbidden"); return; }
+        if (status === 400) { setAdmissionErrors({ reason: "Check the user UUID and reason." }); return; }
+        report({ kind: "error", text: membershipConflictMessage(error) ?? (status === 404
+          ? "The organization or an eligible active account could not be found."
+          : "Admission could not be confirmed. Check the refreshed roster before trying again.") });
+        if (status === 404 || status === 409 || !status || status >= 500) await load(operation);
+        return;
+      }
+      setAdmission({ userId: "", reason: "" });
+      report({ kind: "success", text: "User admitted as an active Member." });
+      if (userId === currentUser?.userId) void model?.refreshMemberships();
+      await load(operation);
+    });
+  }
+
   return <>
     {roster.phase === "loading" && <p role="status" className="text-sm text-muted-foreground">Loading members...</p>}
     {roster.phase === "error" && <DiaryError message="Members could not be loaded. Try again." />}
-    {roster.phase === "suspended" && <DiaryError message="This organization's member directory is unavailable while the organization is suspended." />}
+    {roster.phase === "suspended" && <>
+      <DiaryError message="This organization's member directory is unavailable while the organization is suspended." />
+      <p className="text-sm text-muted-foreground">Previously saved episode history links still work.</p>
+    </>}
     {roster.phase === "ready" && <>
       <p className="wrap-break-word font-medium">{roster.organization.name}</p>
+      {platform && <form className="max-w-xl space-y-3 border-y border-border py-4" aria-labelledby={`${admissionId}-heading`}
+        noValidate onSubmit={submitAdmission}>
+        <h2 id={`${admissionId}-heading`} className="font-semibold">Direct admission</h2>
+        <p className="text-sm text-muted-foreground">Admission creates an immediately accepted Member episode. It does not assign Organization Admin permission or grant diary access.</p>
+        <FormField id={`${admissionId}-user`} label="User UUID" required disabled={pending} value={admission.userId} error={admissionErrors.userId}
+          onChange={(event) => { setAdmission({ ...admission, userId: event.target.value }); setAdmissionErrors({ ...admissionErrors, userId: undefined }); }} />
+        <FormField id={`${admissionId}-reason`} label="Admission reason" required disabled={pending} value={admission.reason} error={admissionErrors.reason}
+          onChange={(event) => { setAdmission({ ...admission, reason: event.target.value }); setAdmissionErrors({ ...admissionErrors, reason: undefined }); }} />
+        <p className="text-sm text-muted-foreground">Do not include email addresses, secrets, or diary details.</p>
+        <Button type="submit" disabled={pending}>Admit member</Button>
+      </form>}
       {roster.members.length === 0
         ? <p className="text-sm text-muted-foreground">There are no membership episodes.</p>
         : <ul aria-label="Membership episodes" className="divide-y divide-border border-y border-border">
@@ -205,7 +283,7 @@ function Directory({ id, platform, context, block, report, drafts }: {
     {roster.phase !== "loading" && <Button className={secondary} disabled={pending} onClick={() => void run(load)}>
       {roster.phase === "error" ? "Retry members" : "Refresh members"}
     </Button>}
-    {confirmation && <MembershipConfirmation action={confirmation.action} impact={impact} pending={pending}
+    {confirmation && <MembershipConfirmation action={confirmation.action} impact={impacts[confirmation.action]} pending={pending}
       title={`${labels[confirmation.action]} ${nameOf(confirmation.member)}`} status={statuses[confirmation.member.status]}
       reason={reason} reasonError={reasonError} onCancel={() => setConfirmation(null)} onSubmit={submit} onChange={(value) => {
         drafts.set(draftKey(confirmation.action, confirmation.member), value);
@@ -253,6 +331,8 @@ function MembersWorkspace({ id, platform }: { id: string; platform: boolean }) {
     {!platform && <OrganizationSelector />}
     {notice?.kind === "success" && <p role="status" className="text-sm text-green-700">{notice.text}</p>}
     {notice?.kind === "error" && <DiaryError message={notice.text} />}
+    {notice?.staffing && <Link className="text-sm font-medium underline underline-offset-4"
+      href={platform ? `/admin/organizations/${id}/members` : `/organizations/${id}/members`}>Back to member directory to assign a replacement</Link>}
     {blocked ? <>
       <DiaryError message={blocked === "forbidden" ? "You do not have access to this member directory." : "This organization is unavailable."} />
       <Button className={secondary} disabled={!platform && checking} onClick={() => void retry()}>Retry member access</Button>
@@ -267,5 +347,6 @@ export function OrganizationMembers({ id, platform = false }: { id: string; plat
   const { currentUser, sessionGeneration, identityRevision } = useAuth();
   if (!isOrganizationId(id)) return <DiaryError message="This organization is unavailable." />;
   const normalizedId = id.toLowerCase();
+  if (platform && !isPlatformAdmin(currentUser)) return <DiaryError message="You do not have access to this member directory." />;
   return <MembersWorkspace key={`${normalizedId}:${currentUser?.userId}:${sessionGeneration}:${identityRevision}`} id={normalizedId} platform={platform} />;
 }

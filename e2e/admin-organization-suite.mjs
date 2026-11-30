@@ -27,7 +27,7 @@ export async function runAdminOrganizationSuite({ browser, origin, backendUrl, a
     const context = await browser.newContext();
     contexts.push(context);
     const page = await context.newPage();
-    await page.goto(origin + '/login');
+    await page.goto(origin + '/login', { waitUntil: 'networkidle' });
     await page.getByLabel('Email').fill(email);
     await page.getByLabel('Password').fill(accountPassword);
     await button(page, 'Sign in').click();
@@ -89,7 +89,7 @@ export async function runAdminOrganizationSuite({ browser, origin, backendUrl, a
     const membersPath = '/organizations/' + organizationId + '/memberships';
     expect(await api(membersPath, { token: adminToken })).toEqual([]);
     for (const userId of [owner.id, counselor.id]) {
-      await api(detailPath + '/memberships', { token: adminToken, method: 'POST', body: { userId }, status: 201 });
+      await api(detailPath + '/memberships', { token: adminToken, method: 'POST', body: { userId, reason: 'Synthetic grant fixture' }, status: 201 });
     }
     async function fixture({ accessToken, user }, scope) {
       const relationship = await api('/relationships', {

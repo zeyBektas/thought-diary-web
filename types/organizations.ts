@@ -26,6 +26,7 @@ export interface MembershipEpisode {
   userId: string;
   status: MembershipStatus;
   permission: OrganizationPermission;
+  revision: number;
   acceptedAt: string | null;
   leftAt: string | null;
   removedAt: string | null;
@@ -40,6 +41,25 @@ export interface DirectoryMembership extends MembershipEpisode {
 
 export interface OrganizationMembership extends MembershipEpisode {
   organization: OrganizationSummary;
+}
+
+export interface MembershipAdmission { userId: string; reason: string }
+export interface MembershipPrecondition { expectedRevision: number }
+export interface MembershipLeave extends MembershipPrecondition { membershipId: string }
+export interface MembershipDecision extends MembershipPrecondition { reason: string }
+export interface MembershipPermissionChange extends MembershipDecision { permission: OrganizationPermission }
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+export interface MembershipHistoryEvent {
+  id: string;
+  actorUserId: string;
+  targetId: string;
+  organizationId: string;
+  action: string;
+  result: string;
+  metadata: Json;
+  createdAt: string;
 }
 
 export type EligibleOrganizationMembership = OrganizationMembership & {

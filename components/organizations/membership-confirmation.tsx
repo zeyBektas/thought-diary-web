@@ -5,7 +5,7 @@ import { FormField } from "@/components/auth/form-field";
 import { Button } from "@/components/ui/button";
 
 export function MembershipConfirmation({ action, title, impact, status, reason, reasonError, pending, onCancel, onSubmit, onChange }: {
-  action: "suspend" | "remove" | "leave";
+  action: "suspend" | "remove" | "leave" | "promote" | "demote";
   title: string;
   impact: string;
   status?: string;
@@ -33,8 +33,11 @@ export function MembershipConfirmation({ action, title, impact, status, reason, 
       <h2 ref={heading} tabIndex={-1} id={`${id}-title`} className="wrap-break-word text-lg font-semibold">{title}</h2>
       {status && <p className="text-sm">Current membership status: {status}</p>}
       <p id={`${id}-impact`} className="text-sm text-muted-foreground">{impact}</p>
-      {onChange && <FormField id={`${id}-reason`} label="Reason" required value={reason} error={reasonError}
-        disabled={pending} onChange={(event) => onChange(event.target.value)} />}
+      {onChange && <>
+        <p className="text-sm text-muted-foreground">Do not include email addresses, secrets, or diary details.</p>
+        <FormField id={`${id}-reason`} label="Reason" required value={reason} error={reasonError}
+          disabled={pending} onChange={(event) => onChange(event.target.value)} />
+      </>}
       <div className="flex flex-wrap gap-3">
         <Button type="submit" disabled={pending}>Confirm {action}</Button>
         <Button className="border border-border bg-card text-foreground" disabled={pending} onClick={onCancel}>Cancel</Button>

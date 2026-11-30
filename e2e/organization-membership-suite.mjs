@@ -51,7 +51,7 @@ export async function runOrganizationMembershipSuite({ browser, origin, backendU
     await expect(page.getByText(`Membership ${action === 'Suspend' ? 'suspended' : 'removed'}.`, { exact: false })).toBeVisible();
   }
 
-  async function leave(page, organization) {
+  async function leave(page, organization, episode) {
     await button(page, 'Leave organization').click();
     const dialog = page.getByRole('dialog', { name: `Leave ${organization.name}` });
     await expect(dialog.getByText(/Rejoining creates a new membership/)).toBeVisible();
@@ -60,7 +60,7 @@ export async function runOrganizationMembershipSuite({ browser, origin, backendU
     await button(dialog, 'Confirm leave').click();
     const result = await response;
     expect(result.status()).toBe(200);
-    expect(result.request().postData()).toBeNull();
+    expect(result.request().postDataJSON()).toEqual({ membershipId: episode.id, expectedRevision: episode.revision });
     await expect(page.getByText('You left the organization. Your personal work is unchanged.')).toBeVisible();
     await expect(current(page, organization)).toHaveCount(0);
     await expect(button(page, 'Sign out')).toBeVisible();
@@ -80,18 +80,20 @@ export async function runOrganizationMembershipSuite({ browser, origin, backendU
     const create = (name) => api('/admin/organizations', { ...asAdmin, method: 'POST', body: { name }, status: 201 });
     const alpha = await create('Synthetic roster Alpha');
     const beta = await create('Synthetic roster Beta');
-    const admit = (org, account) => api(globalPath(org) + '/memberships', { ...asAdmin, method: 'POST', body: { userId: account.user.id }, status: 201 });
-    const permission = (org, episode, value) => api(`${globalPath(org)}/memberships/${episode.id}/permission`, {
-      ...asAdmin, method: 'PATCH', body: { permission: value },
+    const admit = (org, account) => api(globalPath(org) + '/memberships', {
+      ...asAdmin, method: 'POST', body: { userId: account.user.id, reason: 'Synthetic directory fixture' }, status: 201,
     });
-    const actorEpisode = await admit(alpha, scoped);
-    const peerEpisode = await admit(alpha, peer);
+    const permission = (org, episode, value) => api(`${globalPath(org)}/memberships/${episode.id}/permission`, {
+      ...asAdmin, method: 'PATCH', body: { permission: value, reason: 'Synthetic directory staffing', expectedRevision: episode.revision },
+    });
+    let actorEpisode = await admit(alpha, scoped);
+    let peerEpisode = await admit(alpha, peer);
     const memberEpisode = await admit(alpha, member);
     await admit(alpha, owner);
     await admit(beta, owner);
     await admit(beta, member);
-    await permission(alpha, actorEpisode, 'ORG_ADMIN');
-    await permission(alpha, peerEpisode, 'ORG_ADMIN');
+    actorEpisode = await permission(alpha, actorEpisode, 'ORG_ADMIN');
+    peerEpisode = await permission(alpha, peerEpisode, 'ORG_ADMIN');
 
     step = 'scoped directory via dashboard';
     const scopedPage = await loginPage(scopedEmail);
@@ -103,7 +105,9 @@ export async function runOrganizationMembershipSuite({ browser, origin, backendU
     step = 'scoped Org Admin target restrictions';
     for (const action of ['suspend', 'remove']) {
       await expect(button(scopedPage, `${action[0].toUpperCase() + action.slice(1)} Directory Peer User`)).toHaveCount(0);
-      await api(`${rosterPath(alpha)}/${peerEpisode.id}/${action}`, { ...asScoped, method: 'POST', body: { reason: 'Synthetic refusal' }, status: 403 });
+      await api(`${rosterPath(alpha)}/${peerEpisode.id}/${action}`, {
+        ...asScoped, method: 'POST', body: { reason: 'Synthetic refusal', expectedRevision: peerEpisode.revision }, status: 403,
+      });
     }
     step = 'cross-organization route and API denial';
     let wrongScopeRequests = 0;
@@ -138,7 +142,9 @@ export async function runOrganizationMembershipSuite({ browser, origin, backendU
 
     step = 'global authority without membership and managing an Org Admin target';
     expect(await api('/organizations/memberships/me', asAdmin)).toEqual([]);
-    await api(`${rosterPath(alpha)}/me/leave`, { ...asAdmin, method: 'POST', status: 403 });
+    await api(`${rosterPath(alpha)}/me/leave`, {
+      ...asAdmin, method: 'POST', body: { membershipId: actorEpisode.id, expectedRevision: actorEpisode.revision }, status: 403,
+    });
     const globalPage = await loginPage('admin@example.test');
     await globalPage.goto(origin + globalPath(alpha));
     await globalPage.getByRole('link', { name: 'Members', exact: true }).click();
@@ -148,6 +154,49 @@ export async function runOrganizationMembershipSuite({ browser, origin, backendU
     await expect(memberRow(globalPage, 'Directory Peer User')).toContainText('Suspended');
     await confirm(globalPage, 'Remove', 'Directory Peer User');
     await expect(memberRow(globalPage, 'Directory Peer User')).toContainText('Removed');
+
+    step = 'last-admin conflict and direct admission, promotion, demotion, and per-episode history';
+    await button(globalPage, 'Demote Directory Admin User').click();
+    let governanceDialog = globalPage.getByRole('dialog');
+    await governanceDialog.getByLabel('Reason').fill('Synthetic blocked demotion');
+    await button(governanceDialog, 'Confirm demote').click();
+    await expect(globalPage.getByText('Assign another effective Organization Admin before making this change.')).toBeVisible();
+    await expect(current(scopedPage, alpha)).toBeVisible();
+
+    await globalPage.getByLabel('User UUID').fill(peer.user.id);
+    await globalPage.getByLabel('Admission reason').fill('Synthetic direct readmission');
+    await button(globalPage, 'Admit member').click();
+    await expect(globalPage.getByText('User admitted as an active Member.')).toBeVisible();
+    await expect(memberRow(globalPage, 'Directory Peer User')).toHaveCount(2);
+    const newPeer = memberRow(globalPage, 'Directory Peer User').filter({ has: button(globalPage, 'Promote Directory Peer User') });
+    await expect(newPeer).toBeVisible();
+    const peerHistory = newPeer.getByRole('link', { name: /View history for Directory Peer User/ });
+    const historyHref = await peerHistory.getAttribute('href');
+    expect(historyHref).not.toContain(peerEpisode.id);
+    await button(newPeer, 'Promote Directory Peer User').click();
+    governanceDialog = globalPage.getByRole('dialog');
+    await expect(governanceDialog.getByText(/does not grant access to diary content/)).toBeVisible();
+    await governanceDialog.getByLabel('Reason').fill('Synthetic browser promotion');
+    await button(governanceDialog, 'Confirm promote').click();
+    await expect(globalPage.getByText(/Membership permission changed to Organization Admin/)).toBeVisible();
+    await button(globalPage, 'Demote Directory Peer User').click();
+    governanceDialog = globalPage.getByRole('dialog');
+    await expect(governanceDialog.getByText(/membership stays active/)).toBeVisible();
+    await governanceDialog.getByLabel('Reason').fill('Synthetic browser demotion');
+    await button(governanceDialog, 'Confirm demote').click();
+    await expect(globalPage.getByText(/Membership permission changed to Member/)).toBeVisible();
+    await newPeer.getByRole('link', { name: /View history for Directory Peer User/ }).click();
+    await expect(globalPage.getByRole('heading', { name: 'Membership history' })).toBeVisible();
+    await expect(globalPage.getByText('Synthetic direct readmission')).toBeVisible();
+    await expect(globalPage.getByText('Synthetic browser promotion')).toBeVisible();
+    await expect(globalPage.getByText('Synthetic browser demotion')).toBeVisible();
+    await expect(globalPage.getByText('Membership removed')).toHaveCount(0);
+    await globalPage.getByRole('link', { name: 'Back to members' }).click();
+    await button(globalPage, 'Promote Directory Peer User').click();
+    governanceDialog = globalPage.getByRole('dialog');
+    await governanceDialog.getByLabel('Reason').fill('Synthetic replacement staffing');
+    await button(governanceDialog, 'Confirm promote').click();
+    await expect(globalPage.getByText(/Membership permission changed to Organization Admin/)).toBeVisible();
 
     step = 'seed synthetic independent and organization-scoped relationships and grants';
     async function shared(organization) {
@@ -193,12 +242,17 @@ export async function runOrganizationMembershipSuite({ browser, origin, backendU
     await memberPage.goto(origin + '/counselor/dashboard');
     await selector(memberPage).selectOption(alpha.id);
     await expect(current(memberPage, alpha)).toBeVisible();
-    expect(await leave(memberPage, alpha)).toMatchObject({ id: replacement.id, status: 'LEFT' });
+    expect(await leave(memberPage, alpha, replacement)).toMatchObject({ id: replacement.id, status: 'LEFT' });
     await expect(selector(memberPage)).toHaveValue('personal');
     expect((await api(secondAlpha.shares, asOwner)).recipients).toEqual([]);
     await api(secondAlpha.readPath, { ...asMember, status: 404 });
     for (const fixture of [inBeta, independent]) expect(await api(fixture.shares, asOwner)).toEqual(fixture.before);
 
+    step = 'establish the authorized scoped directory before the delayed-response check';
+    await scopedPage.bringToFront();
+    await scopedPage.goto(origin + scopedPath(alpha));
+    await expect(current(scopedPage, alpha)).toBeVisible();
+    await expect(scopedPage.getByRole('list', { name: 'Membership episodes' })).toBeVisible();
     step = 'discard a delayed roster after Org Admin permission is lost';
     let received;
     let finished;
@@ -217,29 +271,36 @@ export async function runOrganizationMembershipSuite({ browser, origin, backendU
         finished();
       }
     }, { times: 1 });
-    await button(scopedPage, 'Refresh members').click();
+    step = 'request a refresh of the scoped roster before demotion';
+    await button(scopedPage, 'Refresh members').click({ timeout: 10000 });
+    step = 'capture the successful scoped roster response before demotion';
     expect(await responseReady).toBe(200);
-    await permission(alpha, actorEpisode, 'MEMBER');
+    step = 'demote the scoped admin while the old roster response is held';
+    actorEpisode = await permission(alpha, actorEpisode, 'MEMBER');
+    expect(actorEpisode.permission).toBe('MEMBER');
+    step = 'refresh the scoped admin context and deny directory access';
     await button(scopedPage, 'Refresh organizations').click();
     await expect(current(scopedPage, alpha)).toBeVisible();
     await expect(scopeDenial(scopedPage)).toBeVisible();
+    step = 'release the obsolete response and verify it cannot restore the roster';
     releaseRoster();
     await responseFinished;
     await expect(scopedPage.getByRole('list', { name: 'Membership episodes' })).toHaveCount(0);
     await expect(scopedPage.getByRole('link', { name: 'Members', exact: true })).toHaveCount(0);
 
     step = 'Org Admin self-leave clears the active directory and context';
-    await permission(alpha, actorEpisode, 'ORG_ADMIN');
+    actorEpisode = await permission(alpha, actorEpisode, 'ORG_ADMIN');
     await button(scopedPage, 'Refresh organizations').click();
     await expect(scopedPage.getByRole('list', { name: 'Membership episodes' })).toBeVisible();
-    expect(await leave(scopedPage, alpha)).toMatchObject({ id: actorEpisode.id, status: 'LEFT' });
+    expect(await leave(scopedPage, alpha, actorEpisode)).toMatchObject({ id: actorEpisode.id, status: 'LEFT' });
     await expect(scopedPage.getByRole('list', { name: 'Membership episodes' })).toHaveCount(0);
     expect(await scopedPage.evaluate((key) => sessionStorage.getItem(key), `thought-diary.organization-preference:${scoped.user.id}`)).toBeNull();
     await api(rosterPath(alpha), { ...asScoped, status: 403 });
     console.log('PASS scoped and global rosters, role loss, confirmed lifecycle actions, context cleanup and grant isolation');
-  } catch {
+  } catch (error) {
     console.error('Organization membership browser flow failed during ' + step + '.');
-    throw new Error('Organization membership browser flow failed.');
+    if (error instanceof Error) console.error(error.message.split('\n').slice(0, 8).join('\n'));
+    throw new Error('Organization membership browser flow failed.', { cause: error });
   } finally {
     releaseRoster?.();
     await Promise.all(contexts.map((context) => context.close()));

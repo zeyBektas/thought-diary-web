@@ -77,7 +77,7 @@ export async function runOrganizationContextSuite({ browser, origin, backendUrl,
     const beta = await create('Context Beta');
     const outside = await create('Context Outside');
     const admit = (organization, account) => api('/admin' + memberPath(organization) + '/memberships', {
-      token: admin.accessToken, method: 'POST', body: { userId: account.user.id }, status: 201,
+      token: admin.accessToken, method: 'POST', body: { userId: account.user.id, reason: 'Synthetic context fixture' }, status: 201,
     });
     const singleEpisode = await admit(alpha, single);
     await admit(alpha, multiple);
@@ -106,7 +106,7 @@ export async function runOrganizationContextSuite({ browser, origin, backendUrl,
     await expect(current(singlePage, alpha)).toBeVisible();
     await expect(selector(singlePage)).toHaveValue(alpha.id);
     await api(memberPath(alpha) + '/memberships/' + singleEpisode.id + '/suspend', {
-      token: admin.accessToken, method: 'POST', body: { reason: 'Synthetic membership suspension' },
+      token: admin.accessToken, method: 'POST', body: { reason: 'Synthetic membership suspension', expectedRevision: singleEpisode.revision },
     });
     await singlePage.getByRole('button', { name: 'Refresh organizations' }).click();
     await expect(singlePage.getByText('This organization is no longer available to you.')).toBeVisible();

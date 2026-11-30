@@ -6,6 +6,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public readonly status: number,
+    public readonly code?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -43,19 +44,18 @@ export async function apiFetch<T>(
 
   if (!response.ok) {
     let message = `Request failed with status ${response.status}`;
+    let code: string | undefined;
 
     try {
-      const error = (await response.json()) as { message?: string | string[] };
-      if (error.message) {
-        message = Array.isArray(error.message)
-          ? error.message.join(", ")
-          : error.message;
-      }
+      const error = (await response.json()) as { message?: unknown; code?: unknown } | null;
+      if (typeof error?.code === "string") code = error.code;
+      if (typeof error?.message === "string") message = error.message;
+      else if (Array.isArray(error?.message)) message = error.message.filter((value) => typeof value === "string").join(", ");
     } catch {
       // Keep the status-based message when the API does not return JSON.
     }
 
-    throw new ApiError(message, response.status);
+    throw new ApiError(message, response.status, code);
   }
 
   if (response.status === 204) {

@@ -155,7 +155,8 @@ try {
       ['directory-owner@example.test', ['CLIENT'], 'Directory Owner', false],
     ]) {
       const id = assignments[0] === 'PLATFORM_ADMIN' ? adminId : randomUUID();
-      await client.query(`INSERT INTO users (id, email, "firstName", "lastName", "passwordHash", "roleId", status, "createdAt", "updatedAt") VALUES ($1, $2, $3, 'User', $4, $5, 'ACTIVE', NOW(), NOW())`, [id, email, firstName, hash, roles.get(assignments[0])]);
+      const verified = ['client@example.test', 'counselor@example.test', 'context-single@example.test', 'context-multiple@example.test'].includes(email) || email.startsWith('directory-');
+      await client.query(`INSERT INTO users (id, email, "firstName", "lastName", "passwordHash", "roleId", status, "emailVerifiedAt", "createdAt", "updatedAt") VALUES ($1, $2, $3, 'User', $4, $5, 'ACTIVE', CASE WHEN $6 THEN NOW() END, NOW(), NOW())`, [id, email, firstName, hash, roles.get(assignments[0]), verified]);
       for (const role of assignments) {
         await client.query('INSERT INTO user_roles (id, "userId", "roleId", "assignedAt") VALUES ($1, $2, $3, NOW())', [randomUUID(), id, roles.get(role)]);
       }

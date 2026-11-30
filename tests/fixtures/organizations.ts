@@ -11,7 +11,7 @@ export const beta: Organization = { ...alpha, id: "b12bf9df-9111-44d3-81dc-c1939
 export function episode(organization = alpha, overrides: Partial<OrganizationMembership> = {}): OrganizationMembership {
   return {
     id: `episode-${organization.id}`, organizationId: organization.id, userId: memberId, status: "ACTIVE",
-    permission: "MEMBER", acceptedAt: organization.createdAt, joinedAt: organization.createdAt,
+    permission: "MEMBER", revision: 1, acceptedAt: organization.createdAt, joinedAt: organization.createdAt,
     createdAt: organization.createdAt, updatedAt: organization.updatedAt, leftAt: null, removedAt: null,
     organization: { id: organization.id, name: organization.name, status: organization.status, deletedAt: null },
     ...overrides,
