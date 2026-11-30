@@ -5,13 +5,20 @@ import { organizationErrorStatus } from "@/components/admin/organization-control
 import { Button } from "@/components/ui/button";
 import { leaveOrganizationMembership, listMyOrganizationMemberships } from "@/lib/api/organizations";
 import { eligibleOrganizationMemberships } from "@/lib/organizations/memberships";
-import { membershipConflictCode, membershipConflictMessage } from "@/lib/organizations/governance";
+import { membershipConflictCode, membershipConflictMessage, scopedForbiddenReason, type ForbiddenReason } from "@/lib/organizations/governance";
 import type { ValidatedOrganizationContext } from "@/types/organizations";
 import { MembershipConfirmation } from "./membership-confirmation";
 import { useOrganizationContext } from "./organization-context-provider";
 import { useMembershipOperation } from "./use-membership-operation";
 
 export type LeaveNotice = { success: boolean; text: string };
+
+const leaveForbidden: Record<ForbiddenReason, string> = {
+  suspended: "You cannot leave right now. Organization operations are temporarily unavailable because this organization is suspended.",
+  "access-lost": "This membership is no longer available to leave.",
+  unavailable: "This organization is unavailable.",
+  unknown: "Leaving was denied, and your current membership could not be confirmed.",
+};
 
 export function LeaveMembership({ context, report }: { context: ValidatedOrganizationContext; report: (notice: LeaveNotice | null) => void }) {
   const model = useOrganizationContext();
@@ -20,6 +27,7 @@ export function LeaveMembership({ context, report }: { context: ValidatedOrganiz
   const { run, pending } = useMembershipOperation(false, checkContext);
   const [open, setOpen] = useState(false);
   const { membership, organization } = context;
+  const scope = { userId: membership.userId, organizationId: organization.id, membershipId: membership.id };
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -31,7 +39,9 @@ export function LeaveMembership({ context, report }: { context: ValidatedOrganiz
         const latest = eligibleOrganizationMemberships(episodes, membership.userId).find((item) => item.organizationId === organization.id);
         if (latest?.id !== membership.id || latest.revision !== membership.revision) {
           setOpen(false);
-          report({ success: false, text: "Your membership changed. Review your current organization before confirming again." });
+          const suspended = scopedForbiddenReason(episodes, scope) === "suspended";
+          report({ success: false, text: suspended ? leaveForbidden.suspended
+            : "Your membership changed. Review your current organization before confirming again." });
           await model.refreshMemberships();
           return;
         }
@@ -47,9 +57,21 @@ export function LeaveMembership({ context, report }: { context: ValidatedOrganiz
           report({ success: false, text: "Another effective Organization Admin must be assigned before you can leave." });
           return;
         }
-        report({ success: false, text: membershipConflictMessage(error) ?? (status === 403 || status === 404
-          ? "This membership is no longer available to leave."
-          : "Leaving could not be confirmed. Check your current membership before trying again.") });
+        let text = membershipConflictMessage(error) ?? (status === 404 ? "This membership is no longer available to leave."
+          : "Leaving could not be confirmed. Check your current membership before trying again.");
+        if (status === 403) {
+          // Explain the refusal from a fresh read of the caller's own episodes; never guess from the 403.
+          let reason: ForbiddenReason = "unknown";
+          try {
+            const episodes = await listMyOrganizationMemberships(signal);
+            if (Array.isArray(episodes)) reason = scopedForbiddenReason(episodes, scope);
+          } catch {
+            // Keep the neutral message.
+          }
+          if (!current()) return;
+          text = leaveForbidden[reason];
+        }
+        report({ success: false, text });
         await model.refreshMemberships();
         return;
       }

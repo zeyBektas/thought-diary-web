@@ -3,7 +3,7 @@ import {
   createAdminOrganization, getAdminOrganization, listAdminOrganizations, reactivateOrganization, suspendOrganization,
 } from "@/lib/api/admin-organizations";
 import { clearSession, readSession, saveSession } from "@/lib/auth/session";
-import { createOrganizationSchema, organizationReasonSchema } from "@/schemas/admin-organization";
+import { codePointLength, createOrganizationSchema, organizationReasonSchema } from "@/schemas/admin-organization";
 import type { AdminOrganization } from "@/types/admin-organizations";
 import { verifiedUser } from "./fixtures/current-user";
 
@@ -110,8 +110,50 @@ it("normalizes creation fields and preserves null or omitted optional fields", (
 
 it("validates a trimmed reason using the backend length and plain-text rules", () => {
   expect(organizationReasonSchema.parse("  Reason  ")).toBe("Reason");
-  expect(organizationReasonSchema.safeParse("\u2600\uFE0F".repeat(500)).success).toBe(true);
   for (const value of ["", " ", "a".repeat(501), "a<b", "a>b", "a\tb", "a\u0085b", "a\u2028b", "a\u2029b"]) {
     expect(organizationReasonSchema.safeParse(value).success).toBe(false);
   }
+});
+
+// Keep in sync with the backend vectors in thought-diary/src/modules/organizations/dto/organization.dto.spec.ts.
+// Woman ZWJ woman ZWJ girl: 5 code points, 1 grapheme cluster.
+const family = String.fromCodePoint(0x1f469, 0x200d, 0x1f469, 0x200d, 0x1f467);
+const reasonVectors: [label: string, input: string, valid: boolean][] = [
+  ["empty", "", false],
+  ["whitespace only", " \t\n ", false],
+  ["one ASCII character", "a", true],
+  ["500 ASCII characters", "a".repeat(500), true],
+  ["501 ASCII characters", "a".repeat(501), false],
+  ["one emoji", "\u{1F600}", true],
+  ["500 emoji (1000 UTF-16 units)", "\u{1F600}".repeat(500), true],
+  ["501 emoji", "\u{1F600}".repeat(501), false],
+  ["250 e + combining acute (500 code points)", "e\u0301".repeat(250), true],
+  ["501 code points with combining marks", `${"e\u0301".repeat(250)}e`, false],
+  ["100 ZWJ families (500 code points)", family.repeat(100), true],
+  ["ZWJ families plus one", `${family.repeat(100)}a`, false],
+  ["250 emoji presentation pairs", "\u2600\uFE0F".repeat(250), true],
+  ["500 emoji presentation pairs (1000 code points)", "\u2600\uFE0F".repeat(500), false],
+  ["inner newline", "a\nb", false],
+  ["NUL", "a\u0000b", false],
+  ["C1 control", "a\u0085b", false],
+  ["line separator", "a\u2028b", false],
+  ["paragraph separator", "a\u2029b", false],
+  ["angle bracket", "a<b", false],
+  ["surrounding whitespace around 500", `  ${"a".repeat(500)}\t\n`, true],
+  ["surrounding whitespace around 501", `  ${"a".repeat(501)}  `, false],
+  ["surrounding newlines around one character", "\n a \n", true],
+];
+
+it.each(reasonVectors)("applies the shared reason rule: %s", (_label, input, valid) => {
+  const parsed = organizationReasonSchema.safeParse(input);
+  expect(parsed.success).toBe(valid);
+  if (parsed.success) expect(parsed.data).toBe(input.trim());
+});
+
+it("counts reason length in code points, not UTF-16 units or grapheme clusters", () => {
+  expect("\u{1F600}".length).toBe(2);
+  expect(codePointLength("\u{1F600}")).toBe(1);
+  expect(codePointLength("e\u0301")).toBe(2);
+  expect(codePointLength("\u2600\uFE0F")).toBe(2);
+  expect(codePointLength(family)).toBe(5);
 });

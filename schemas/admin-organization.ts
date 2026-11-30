@@ -20,6 +20,18 @@ export const createOrganizationSchema = z.object({
   logoUrl: webUrl,
 });
 
+// Counts Unicode code points, matching the backend's CodePointLength: not
+// UTF-16 units (`.length`) and not grapheme clusters. An emoji outside the BMP
+// counts once; combining marks, variation selectors and ZWJ count separately.
+// (validator's isLength skips U+FE0E/U+FE0F, so it is not used for reasons.)
+export function codePointLength(value: string) {
+  return Array.from(value).length;
+}
+
+// Both sides trim with String.prototype.trim before validating.
 export const organizationReasonSchema = z.string().trim()
-  .refine((value) => isLength(value, { min: 1, max: 500 }), "Enter a reason of 1 to 500 characters.")
+  .refine((value) => {
+    const length = codePointLength(value);
+    return length >= 1 && length <= 500;
+  }, "Enter a reason of 1 to 500 characters.")
   .regex(singleLine, "Use single-line plain text without angle brackets or control characters.");

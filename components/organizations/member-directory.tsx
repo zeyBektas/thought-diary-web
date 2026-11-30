@@ -8,9 +8,11 @@ import { FormField } from "@/components/auth/form-field";
 import { DiaryError } from "@/components/diary/diary-loading";
 import { Button } from "@/components/ui/button";
 import { getAdminOrganization, isOrganizationId } from "@/lib/api/admin-organizations";
-import { admitOrganizationMember, changeOrganizationPermission, decideOrganizationMembership, getOrganizationMembership, listOrganizationMembers } from "@/lib/api/organizations";
+import { admitOrganizationMember, changeOrganizationPermission, decideOrganizationMembership, getOrganizationMembership, listMyOrganizationMemberships,
+  listOrganizationMembers } from "@/lib/api/organizations";
 import { isPlatformAdmin } from "@/lib/auth/capabilities";
-import { membershipConflictCode, membershipConflictMessage } from "@/lib/organizations/governance";
+import { forbiddenMessages, membershipConflictCode, membershipConflictMessage, permissionChangeOutcome, scopedForbiddenReason,
+  type ForbiddenReason } from "@/lib/organizations/governance";
 import { organizationReasonSchema } from "@/schemas/admin-organization";
 import type { DirectoryMembership, MembershipEpisode, MembershipStatus, ValidatedOrganizationContext } from "@/types/organizations";
 import { MembershipConfirmation } from "./membership-confirmation";
@@ -20,8 +22,8 @@ import { useMembershipOperation, type MembershipOperation } from "./use-membersh
 
 type Decision = "suspend" | "remove" | "promote" | "demote";
 type Confirmation = { action: Decision; member: DirectoryMembership };
-type Notice = { kind: "success" | "error"; text: string; staffing?: boolean };
-type Unavailable = "forbidden" | "unavailable";
+type Notice = { kind: "success" | "info" | "error"; text: string; staffing?: boolean };
+type Unavailable = ForbiddenReason;
 type Roster = { phase: "loading" | "error" | "suspended" } | {
   phase: "ready"; organization: { name: string }; members: DirectoryMembership[];
 };
@@ -99,6 +101,29 @@ function Directory({ id, platform, context, block, report, drafts }: {
   const [admissionErrors, setAdmissionErrors] = useState<{ userId?: string; reason?: string }>({});
   const admissionId = useId();
 
+  // A 403 alone does not say why. Re-read state the caller may still see to choose a truthful message:
+  // the Platform Admin organization record, or the caller's own discovery episodes for scoped access.
+  const explainForbidden = useCallback(async ({ current, signal }: MembershipOperation) => {
+    let reason: ForbiddenReason = "unknown";
+    try {
+      if (platform) {
+        const organization = await getAdminOrganization(id, signal);
+        if (organization.id === id) reason = organization.status === "SUSPENDED" ? "suspended" : "unknown";
+      } else if (context && currentUser) {
+        const episodes = await listMyOrganizationMemberships(signal);
+        if (Array.isArray(episodes)) reason = scopedForbiddenReason(episodes, {
+          userId: currentUser.userId, organizationId: id, membershipId: context.membership.id, permission: "ORG_ADMIN",
+        });
+      }
+    } catch (error) {
+      const status = organizationErrorStatus(error);
+      // Only the Platform Admin read can itself be refused; that means the global authority is gone.
+      if (platform && status === 403) reason = "access-lost";
+      else if (status === 404) reason = "unavailable";
+    }
+    if (current()) block(reason);
+  }, [block, context, currentUser, id, platform]);
+
   const load = useCallback(async ({ current, signal }: MembershipOperation) => {
     if (!current()) return;
     setConfirmation(null);
@@ -115,10 +140,11 @@ function Directory({ id, platform, context, block, report, drafts }: {
     } catch (error) {
       if (!current()) return;
       const status = organizationErrorStatus(error);
-      if (status === 403 || status === 404) block(status === 403 ? "forbidden" : "unavailable");
+      if (status === 403) await explainForbidden({ current, signal });
+      else if (status === 404) block("unavailable");
       else setRoster({ phase: "error" });
     }
-  }, [block, context, id, platform]);
+  }, [block, context, explainForbidden, id, platform]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => void run(load));
@@ -131,7 +157,7 @@ function Directory({ id, platform, context, block, report, drafts }: {
     const status = organizationErrorStatus(error);
     setConfirmation(null);
     setRoster({ phase: "loading" });
-    if (status === 403) { block("forbidden"); return; }
+    if (status === 403) { await explainForbidden(operation); return; }
     report({ kind: "error", staffing: membershipConflictCode(error) === "LAST_EFFECTIVE_ORG_ADMIN",
       text: membershipConflictMessage(error) ?? (status === 404 ? "This membership episode is unavailable."
       : status === 409 ? "The membership changed. Review its latest status before confirming again."
@@ -140,7 +166,7 @@ function Directory({ id, platform, context, block, report, drafts }: {
       try {
         await getOrganizationMembership(id, target.id, operation.signal);
       } catch (readError) {
-        if (operation.current() && organizationErrorStatus(readError) === 403) { block("forbidden"); return; }
+        if (operation.current() && organizationErrorStatus(readError) === 403) { await explainForbidden(operation); return; }
       }
     }
     if (!operation.current()) return;
@@ -170,7 +196,7 @@ function Directory({ id, platform, context, block, report, drafts }: {
       } catch (error) {
         if (!operation.current()) return;
         const status = organizationErrorStatus(error);
-        if (status === 403) block("forbidden");
+        if (status === 403) await explainForbidden(operation);
         else if (status === 404) await recover(operation, member, error);
         else report({ kind: "error", text: "The current membership could not be verified. Try again before making a decision." });
       }
@@ -186,16 +212,20 @@ function Directory({ id, platform, context, block, report, drafts }: {
     void run(async (operation) => {
       setReasonError(undefined);
       const nextPermission = action === "promote" ? "ORG_ADMIN" : action === "demote" ? "MEMBER" : null;
+      let outcome: "changed" | "unchanged" = "changed";
       try {
         const decision = { reason: parsed.data, expectedRevision: member.revision };
-        const result = action === "suspend" || action === "remove"
-          ? await decideOrganizationMembership(id, member.id, action, decision)
-          : await changeOrganizationPermission(id, member.id, { ...decision, permission: action === "promote" ? "ORG_ADMIN" : "MEMBER" });
-        if (!operation.current()) return;
-        if (result.id !== member.id || result.organizationId !== id || result.userId !== member.userId ||
-            result.revision !== member.revision + 1 ||
-            (nextPermission ? result.status !== member.status || result.permission !== nextPermission
-              : result.status !== (action === "suspend" ? "SUSPENDED" : "REMOVED"))) throw new Error("Unexpected membership transition.");
+        if (nextPermission) {
+          const result = await changeOrganizationPermission(id, member.id, { ...decision, permission: nextPermission });
+          if (!operation.current()) return;
+          outcome = permissionChangeOutcome(member, nextPermission, result);
+        } else {
+          const result = await decideOrganizationMembership(id, member.id, action as "suspend" | "remove", decision);
+          if (!operation.current()) return;
+          if (result.id !== member.id || result.organizationId !== id || result.userId !== member.userId ||
+              result.revision !== member.revision + 1 ||
+              result.status !== (action === "suspend" ? "SUSPENDED" : "REMOVED")) throw new Error("Unexpected membership transition.");
+        }
       } catch (error) {
         if (!operation.current()) return;
         if (organizationErrorStatus(error) === 400) { setReasonError("The reason was not accepted. Check it and try again."); return; }
@@ -204,9 +234,12 @@ function Directory({ id, platform, context, block, report, drafts }: {
       }
       drafts.delete(draftKey(action, member));
       setConfirmation(null);
-      report({ kind: "success", text: nextPermission
-        ? `Membership permission changed to ${nextPermission === "ORG_ADMIN" ? "Organization Admin" : "Member"}. Membership remains active.`
-        : `Membership ${action === "suspend" ? "suspended" : "removed"}. Organization-scoped relationships and grants were revoked.` });
+      const permissionLabel = nextPermission === "ORG_ADMIN" ? "Organization Admin" : "Member";
+      report(outcome === "unchanged"
+        ? { kind: "info", text: `No change was made. This membership already has ${permissionLabel} permission.` }
+        : { kind: "success", text: nextPermission
+          ? `Membership permission changed to ${permissionLabel}. Membership remains active.`
+          : `Membership ${action === "suspend" ? "suspended" : "removed"}. Organization-scoped relationships and grants were revoked.` });
       if (member.userId === currentUser?.userId && model) {
         const selection = model.selection;
         if (!nextPermission && selection.phase === "active" && selection.context.membership.id === member.id && model.isCurrentContext(selection.context)) {
@@ -239,7 +272,7 @@ function Directory({ id, platform, context, block, report, drafts }: {
       } catch (error) {
         if (!operation.current()) return;
         const status = organizationErrorStatus(error);
-        if (status === 403) { block("forbidden"); return; }
+        if (status === 403) { await explainForbidden(operation); return; }
         if (status === 400) { setAdmissionErrors({ reason: "Check the user UUID and reason." }); return; }
         report({ kind: "error", text: membershipConflictMessage(error) ?? (status === 404
           ? "The organization or an eligible active account could not be found."
@@ -330,11 +363,12 @@ function MembersWorkspace({ id, platform }: { id: string; platform: boolean }) {
     <h1 id="members-heading" className="text-2xl font-semibold">Organization members</h1>
     {!platform && <OrganizationSelector />}
     {notice?.kind === "success" && <p role="status" className="text-sm text-green-700">{notice.text}</p>}
+    {notice?.kind === "info" && <p role="status" className="text-sm text-foreground">{notice.text}</p>}
     {notice?.kind === "error" && <DiaryError message={notice.text} />}
     {notice?.staffing && <Link className="text-sm font-medium underline underline-offset-4"
       href={platform ? `/admin/organizations/${id}/members` : `/organizations/${id}/members`}>Back to member directory to assign a replacement</Link>}
     {blocked ? <>
-      <DiaryError message={blocked === "forbidden" ? "You do not have access to this member directory." : "This organization is unavailable."} />
+      <DiaryError message={forbiddenMessages[blocked]} />
       <Button className={secondary} disabled={!platform && checking} onClick={() => void retry()}>Retry member access</Button>
     </> : platform || matching ? <Directory key={platform ? "global" : context?.generation} id={id} platform={platform}
       context={platform ? null : context} report={setNotice} block={block} drafts={drafts} />

@@ -218,7 +218,7 @@ it.each([new ApiError("Conflict", 409), new ApiError("Unavailable", 503), new Ty
 });
 
 it("withholds the directory after demotion without clearing valid ordinary context or logging out", async () => {
-  discovery.mockResolvedValueOnce([myAdminEpisode]).mockResolvedValueOnce([episode()]);
+  discovery.mockResolvedValueOnce([myAdminEpisode]).mockResolvedValue([episode()]);
   list.mockResolvedValue([row]);
   detail.mockResolvedValue(row);
   write.mockRejectedValueOnce(new ApiError("Forbidden", 403));
@@ -227,7 +227,8 @@ it("withholds the directory after demotion without clearing valid ordinary conte
   await screen.findByRole("dialog");
   setReason("Test reason");
   await clickReady("Confirm suspend");
-  await screen.findByText("You do not have access to this member directory.");
+  await screen.findByText("You no longer have access to this member directory.");
+  expect(screen.queryByText(/suspended/)).toBeNull();
   await screen.findByText("Current organization: " + alpha.name);
   expect(screen.queryByRole("list", { name: "Membership episodes" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Members" })).toBeNull();
@@ -419,6 +420,124 @@ it("refuses to submit self-leave if the confirmed episode has been replaced", as
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(leave).not.toHaveBeenCalled();
   expect(readOrganizationPreference(memberId)).toBe(alpha.id);
+});
+
+const suspendedText = "Organization operations are temporarily unavailable because this organization is suspended.";
+const neutralText = "This request was denied, and your current organization access could not be confirmed.";
+const suspendedEpisode = { ...myAdminEpisode, organization: { ...myAdminEpisode.organization, status: "SUSPENDED" as const } };
+
+async function confirmSuspension() {
+  await clickReady("Suspend Target Test");
+  await screen.findByRole("dialog");
+  setReason("Synthetic reason");
+  await clickReady("Confirm suspend");
+}
+
+it("explains a scoped 403 from a suspended organization without claiming lost access or logging out", async () => {
+  discovery.mockResolvedValueOnce([myAdminEpisode]).mockResolvedValue([suspendedEpisode]);
+  list.mockResolvedValue([row]);
+  detail.mockResolvedValue(row);
+  write.mockRejectedValueOnce(new ApiError("Forbidden", 403));
+  open();
+  await confirmSuspension();
+  await screen.findByText(suspendedText);
+  expect(screen.queryByText(/no longer have access/)).toBeNull();
+  expect(screen.queryByRole("list", { name: "Membership episodes" })).toBeNull();
+  expect(readSession()?.accessToken).toBe("synthetic");
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it("explains a scoped roster 403 from a suspended organization", async () => {
+  discovery.mockResolvedValueOnce([myAdminEpisode]).mockResolvedValue([suspendedEpisode]);
+  list.mockRejectedValueOnce(new ApiError("Forbidden", 403));
+  open();
+  await screen.findByText(suspendedText);
+  expect(readSession()?.accessToken).toBe("synthetic");
+});
+
+it("uses neutral messaging when a fresh read does not explain a scoped 403", async () => {
+  list.mockRejectedValueOnce(new ApiError("Forbidden", 403));
+  open();
+  await screen.findByText(neutralText);
+  expect(screen.queryByText(suspendedText)).toBeNull();
+  expect(screen.queryByText(/no longer have access/)).toBeNull();
+  expect(readSession()?.accessToken).toBe("synthetic");
+});
+
+it.each([
+  ["suspended organization", { ...adminOrganization, status: "SUSPENDED" as const }, suspendedText],
+  ["active organization", adminOrganization, neutralText],
+])("classifies a Platform Admin admission 403 for an %s", async (_label, organization, text) => {
+  globalDetail.mockResolvedValueOnce(adminOrganization).mockResolvedValueOnce(organization);
+  list.mockResolvedValue([]);
+  admit.mockRejectedValueOnce(new ApiError("Forbidden", 403));
+  open("global");
+  await screen.findByText("There are no membership episodes.");
+  fireEvent.change(screen.getByLabelText("User UUID"), { target: { value: beta.id } });
+  fireEvent.change(screen.getByLabelText("Admission reason"), { target: { value: "Synthetic admission" } });
+  await clickReady("Admit member");
+  await screen.findByText(text);
+  if (text === neutralText) expect(screen.queryByText(suspendedText)).toBeNull();
+  expect(admit).toHaveBeenCalledTimes(1);
+  expect(readSession()?.accessToken).toBe("synthetic");
+});
+
+it("reports lost Platform Admin authority when the organization re-read is itself refused", async () => {
+  const target = makeRow("Promotion");
+  globalDetail.mockResolvedValueOnce(adminOrganization).mockRejectedValueOnce(new ApiError("Forbidden", 403));
+  list.mockResolvedValue([target]);
+  detail.mockResolvedValue(target);
+  changePermission.mockRejectedValueOnce(new ApiError("Forbidden", 403));
+  open("global");
+  await clickReady("Promote Promotion Test");
+  await screen.findByRole("dialog");
+  setReason("Synthetic reason");
+  await clickReady("Confirm promote");
+  await screen.findByText("You no longer have access to this member directory.");
+  expect(changePermission).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["a revision that skips ahead", { revision: 3 }],
+  ["a revision that goes backwards", { revision: 0 }],
+  ["a mismatched permission", { permission: "MEMBER" as const, revision: 2 }],
+  ["another episode", { id: "episode-Other", revision: 2 }],
+])("treats a permission response with %s as unconfirmed and refreshes instead of applying it", async (_label, overrides) => {
+  const target = makeRow("Promotion");
+  list.mockResolvedValue([target]);
+  detail.mockResolvedValue(target);
+  changePermission.mockResolvedValueOnce({ ...target, permission: "ORG_ADMIN", ...overrides });
+  open("global");
+  await clickReady("Promote Promotion Test");
+  await screen.findByRole("dialog");
+  setReason("Synthetic reason");
+  await clickReady("Confirm promote");
+  await screen.findByText("The result could not be confirmed. Review the latest membership before confirming again.");
+  expect(screen.queryByText(/Membership permission changed/)).toBeNull();
+  expect(await screen.findByRole("button", { name: "Promote Promotion Test" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Demote Promotion Test" })).toBeNull();
+  expect(changePermission).toHaveBeenCalledTimes(1);
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+it("explains a leave refused because the organization was suspended", async () => {
+  discovery.mockResolvedValueOnce([myAdminEpisode]).mockResolvedValueOnce([myAdminEpisode]).mockResolvedValue([suspendedEpisode]);
+  leave.mockRejectedValueOnce(new ApiError("Forbidden", 403));
+  open("selector");
+  await clickReady("Leave organization");
+  await clickReady("Confirm leave");
+  await screen.findByText(/You cannot leave right now\. Organization operations are temporarily unavailable/);
+  expect(leave).toHaveBeenCalledTimes(1);
+  expect(readSession()?.accessToken).toBe("synthetic");
+});
+
+it("explains a suspended organization found before submitting a leave", async () => {
+  discovery.mockResolvedValueOnce([myAdminEpisode]).mockResolvedValue([suspendedEpisode]);
+  open("selector");
+  await clickReady("Leave organization");
+  await clickReady("Confirm leave");
+  await screen.findByText(/You cannot leave right now/);
+  expect(leave).not.toHaveBeenCalled();
 });
 
 const auditedEpisodeId = "b8a10066-282b-4a9b-a398-f2a0db9d4855";
