@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AdminOrganization, CreateOrganizationInput, OrganizationDecisionInput } from "@/types/admin-organizations";
+import type { AdminOrganization, CreateOrganizationInput, OrganizationDecisionInput, OrganizationHistoryEvent } from "@/types/admin-organizations";
 import { authenticatedFetch } from "./authenticated";
 import { ApiError } from "./client";
 
@@ -25,6 +25,10 @@ export function createAdminOrganization(body: CreateOrganizationInput) {
 
 export async function getAdminOrganization(id: string, signal?: AbortSignal) {
   return authenticatedFetch<AdminOrganization>(detailPath(id), { cache: "no-store", ...(signal && { signal }) });
+}
+
+export function getOrganizationHistory(id: string, signal?: AbortSignal) {
+  return authenticatedFetch<OrganizationHistoryEvent[]>(detailPath(id) + "/history", { cache: "no-store", signal, replayAfterRefresh: false });
 }
 
 async function decide(id: string, action: "suspend" | "reactivate", body: OrganizationDecisionInput) {

@@ -19,3 +19,11 @@ export interface CreateOrganizationInput {
 export interface OrganizationDecisionInput {
   reason: string;
 }
+
+export interface OrganizationHistoryEvent {
+  id: string;
+  actorUserId: string;
+  action: "ORGANIZATION_CREATED" | "ORGANIZATION_SUSPENDED" | "ORGANIZATION_REACTIVATED";
+  createdAt: string;
+  reason: string | null;
+}

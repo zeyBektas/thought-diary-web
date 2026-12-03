@@ -1,11 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import OrganizationAdminLayout from "@/app/admin/organizations/layout";
 import OrganizationsPage from "@/app/admin/organizations/page";
 import OrganizationDetailPage from "@/app/admin/organizations/[id]/page";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { getCurrentUser } from "@/lib/api/auth";
-import { createAdminOrganization, getAdminOrganization, listAdminOrganizations, reactivateOrganization, suspendOrganization } from "@/lib/api/admin-organizations";
+import { createAdminOrganization, getAdminOrganization, getOrganizationHistory, listAdminOrganizations, reactivateOrganization, suspendOrganization } from "@/lib/api/admin-organizations";
 import { ApiError } from "@/lib/api/client";
 import { clearSession, readSession, reconcileSession, saveSession } from "@/lib/auth/session";
 import type { AdminOrganization } from "@/types/admin-organizations";
@@ -22,6 +22,7 @@ vi.mock("@/lib/api/auth", () => ({ getCurrentUser: vi.fn(), logout: vi.fn(), ref
 vi.mock("@/lib/api/admin-organizations", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/api/admin-organizations")>(),
   createAdminOrganization: vi.fn(), getAdminOrganization: vi.fn(), listAdminOrganizations: vi.fn(),
+  getOrganizationHistory: vi.fn(),
   suspendOrganization: vi.fn(), reactivateOrganization: vi.fn(),
 }));
 
@@ -49,6 +50,7 @@ const detail = vi.mocked(getAdminOrganization);
 const create = vi.mocked(createAdminOrganization);
 const suspend = vi.mocked(suspendOrganization);
 const reactivate = vi.mocked(reactivateOrganization);
+beforeEach(() => vi.mocked(getOrganizationHistory).mockResolvedValue([]));
 
 function tree(view: "list" | "detail") {
   return <AuthProvider><OrganizationAdminLayout>
@@ -69,6 +71,23 @@ it("renders the refresh label with a card background override", async () => {
   open("list");
   const refreshButton = await screen.findByRole("button", { name: "Refresh list" });
   expect(refreshButton.className).toContain("!bg-card");
+});
+
+it("displays scoped lifecycle history with actor and reason", async () => {
+  detail.mockResolvedValue(active);
+  vi.mocked(getOrganizationHistory).mockResolvedValue([{ id: "event", actorUserId: "admin", action: "ORGANIZATION_SUSPENDED", createdAt: active.createdAt, reason: "Review" }]);
+  open("detail");
+  await screen.findByText("Organization suspended");
+  expect(screen.getByText("Reason: Review")).toBeTruthy();
+  expect(screen.getByText(/Actor ID: admin/)).toBeTruthy();
+  expect(getOrganizationHistory).toHaveBeenCalledWith(id, expect.any(AbortSignal));
+});
+
+it("shows a lifecycle history permission error without exposing events", async () => {
+  detail.mockResolvedValue(active);
+  vi.mocked(getOrganizationHistory).mockRejectedValue(new ApiError("Forbidden", 403));
+  open("detail");
+  expect(await screen.findByText("You do not have permission to view lifecycle history.")).toBeTruthy();
 });
 
 function deferred<T>() {

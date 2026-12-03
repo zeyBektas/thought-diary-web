@@ -9,6 +9,7 @@ import {
 import { FormField } from "@/components/auth/form-field";
 import { DiaryError } from "@/components/diary/diary-loading";
 import { Button } from "@/components/ui/button";
+import { OrganizationHistory } from "@/components/admin/organization-history";
 import { getAdminOrganization, isOrganizationId, organizationAdminPath, reactivateOrganization, suspendOrganization } from "@/lib/api/admin-organizations";
 import { organizationReasonSchema } from "@/schemas/admin-organization";
 import type { AdminOrganization, OrganizationStatus } from "@/types/admin-organizations";
@@ -201,6 +202,7 @@ function OrganizationDetail({ id }: { id: string }) {
     </div>}
     {organization && <>
       <OrganizationFields organization={organization} />
+      <OrganizationHistory key={`${id}:${organization.updatedAt}`} id={id} />
       <div className="flex flex-wrap gap-3 border-t border-border pt-5">
         <Link className="inline-flex items-center px-2 text-sm font-medium underline underline-offset-4"
           href={`${organizationAdminPath}/${id}/invitations`}>Invitations</Link>

@@ -121,7 +121,9 @@ export async function runAdminOrganizationSuite({ browser, origin, backendUrl, a
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await suspension.getByLabel('Reason').fill('Temporary organization review');
     await button(suspension, 'Confirm suspend').click();
-    await expect(page.getByRole('status')).toHaveText('Organization suspended. Organization-associated diary-sharing grants were revoked.');
+    await expect(page.getByRole('status').filter({ hasText: 'Organization suspended. Organization-associated diary-sharing grants were revoked.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Lifecycle history' })).toBeVisible();
+    await expect(page.getByText('Reason: Temporary organization review', { exact: true })).toBeVisible();
     const afterSuspension = await api(scoped.sharesPath, { token: ownerToken });
     expect(afterSuspension.recipients).toEqual([]);
     expect(afterSuspension.shareVersion).not.toBe(beforeScoped.shareVersion);
@@ -140,7 +142,8 @@ export async function runAdminOrganizationSuite({ browser, origin, backendUrl, a
     await expect(reactivation.getByText(/does not restore previously revoked diary-sharing grants/)).toBeVisible();
     await reactivation.getByLabel('Reason').fill('Organization review complete');
     await button(reactivation, 'Confirm reactivate').click();
-    await expect(page.getByRole('status')).toHaveText('Organization reactivated. Previously revoked grants were not restored.');
+    await expect(page.getByRole('status').filter({ hasText: 'Organization reactivated. Previously revoked grants were not restored.' })).toBeVisible();
+    await expect(page.getByText('Reason: Organization review complete', { exact: true })).toBeVisible();
     await expect(page.getByText('Last reactivated')).toBeVisible();
     expect(await api(scoped.sharesPath, { token: ownerToken })).toEqual(afterSuspension);
     expect(await api(independent.sharesPath, { token: independentOwner.accessToken })).toEqual(beforeIndependent);
