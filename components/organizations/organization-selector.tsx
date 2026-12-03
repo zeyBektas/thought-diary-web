@@ -55,6 +55,8 @@ export function OrganizationSelector({ counselor = false }: { counselor?: boolea
       )}
       {context?.membership.permission === "ORG_ADMIN" && <Link className="rounded-sm px-2 font-medium underline underline-offset-4"
         href={`/organizations/${context.organization.id}/members`}>Members</Link>}
+      {context?.membership.permission === "ORG_ADMIN" && <Link className="rounded-sm px-2 font-medium underline underline-offset-4"
+        href={`/organizations/${context.organization.id}/invitations`}>Invitations</Link>}
       {context && <LeaveMembership key={context.generation} context={context}
         report={(next) => setFeedback(next ? { scope, notice: next } : null)} />}
     </div>

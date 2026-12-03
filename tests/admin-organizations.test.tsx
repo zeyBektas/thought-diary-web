@@ -64,6 +64,13 @@ function open(view: "list" | "detail", user: CurrentUserResponse | null = admin)
   return render(tree(view));
 }
 
+it("renders the refresh label with a card background override", async () => {
+  list.mockResolvedValue([]);
+  open("list");
+  const refreshButton = await screen.findByRole("button", { name: "Refresh list" });
+  expect(refreshButton.className).toContain("!bg-card");
+});
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => { resolve = done; });

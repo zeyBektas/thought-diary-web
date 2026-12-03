@@ -104,7 +104,7 @@ export default function OrganizationsPage() {
     <header className="flex flex-wrap items-end justify-between gap-4">
       <h1 id="organizations-heading" className="text-2xl font-semibold">Organizations</h1>
       {!denied && <div className="flex flex-wrap gap-3">
-        <Button className="border border-border bg-card text-foreground" disabled={busy} onClick={() => void run(load)}>{loadError ? "Retry list" : "Refresh list"}</Button>
+        <Button className="border border-border !bg-card text-foreground" disabled={busy} onClick={() => void run(load)}>{loadError ? "Retry list" : "Refresh list"}</Button>
         {!creating && <Button disabled={busy || !organizations} onClick={() => setCreating(true)}>Create organization</Button>}
       </div>}
     </header>
