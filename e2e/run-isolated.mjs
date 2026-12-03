@@ -13,6 +13,7 @@ import { runAdminOrganizationSuite } from './admin-organization-suite.mjs';
 import { runOrganizationContextSuite } from './organization-context-suite.mjs';
 import { runOrganizationMembershipSuite } from './organization-membership-suite.mjs';
 import { runSharingSuite } from './sharing-suite.mjs';
+import { runInvitationSuite } from './invitation-suite.mjs';
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const backend = resolve(frontend, '../thought-diary');
@@ -51,8 +52,9 @@ async function freePort() {
     });
   });
 }
-function start(executable, args, env, cwd) {
-  const child = spawn(executable, args, { cwd, env, stdio: 'ignore' });
+function start(executable, args, env, cwd, capture) {
+  const child = spawn(executable, args, { cwd, env, stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'ignore' });
+  if (capture) for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => capture(chunk.toString()));
   children.push(child);
   child.on('error', () => {});
   return child;
@@ -111,7 +113,8 @@ try {
   }
   if (verifyContainer() !== dbPort) throw new Error('Disposable database endpoint changed.');
   const dbUrl = `postgresql://${user}:${password}@127.0.0.1:${dbPort}/${database}?schema=public`;
-  const testEnv = { ...safeEnv, NODE_ENV: 'test', DATABASE_URL: dbUrl, JWT_ACCESS_SECRET: randomBytes(32).toString('hex'), JWT_REFRESH_SECRET: randomBytes(32).toString('hex') };
+  const mailDir = join(temp, 'mail');
+  const testEnv = { ...safeEnv, NODE_ENV: 'test', DATABASE_URL: dbUrl, JWT_ACCESS_SECRET: randomBytes(32).toString('hex'), JWT_REFRESH_SECRET: randomBytes(32).toString('hex'), MAIL_DELIVERY: 'local', LOCAL_MAIL_DIR: mailDir };
   const client = new Client({ connectionString: dbUrl });
   const assertDatabase = async () => {
     const { rows: [target] } = await client.query('SELECT current_database() AS db, current_user AS username');
@@ -179,7 +182,8 @@ try {
   cpSync(frontend, copy, { recursive: true, filter: (src) => { const rel = src.slice(frontend.length + 1); return !rel || (!['node_modules', '.next', '.git', 'test-results', 'playwright-report'].includes(rel.split('/')[0]) && !rel.split('/').some((part) => part.startsWith('.env'))); } });
   symlinkSync(join(frontend, 'node_modules'), join(copy, 'node_modules'), 'dir');
   stage = 'backend startup';
-  const backendProcess = start(process.execPath, ['-r', join(backend, 'node_modules/tsconfig-paths/register'), join(dist, 'src/main.js')], { ...testEnv, PORT: String(backendPort), CORS_ORIGIN: origin, TS_NODE_BASEURL: dist, TS_NODE_PROJECT: join(backend, 'tsconfig.json') }, backendBuild);
+  let backendLogs = '';
+  const backendProcess = start(process.execPath, ['-r', join(backend, 'node_modules/tsconfig-paths/register'), join(dist, 'src/main.js')], { ...testEnv, PORT: String(backendPort), CORS_ORIGIN: origin, TS_NODE_BASEURL: dist, TS_NODE_PROJECT: join(backend, 'tsconfig.json') }, backendBuild, (data) => { backendLogs += data; });
   await waitReady(backendUrl, backendProcess);
   verifyListener(backendPort, backendProcess);
   stage = 'frontend startup';
@@ -200,17 +204,19 @@ try {
   await context.close();
   if (interrupted) throw new Error('Interrupted.');
   console.log('Isolated browser login smoke test passed.');
-  for (const [suite, run] of [
+  const suites = [
+    ['browser invitation suite', runInvitationSuite],
     ['browser counselor application suite', runCounselorApplicationSuite],
     ['browser sharing suite', runSharingSuite],
     ['browser admin counselor review suite', runAdminCounselorReviewSuite],
     ['browser admin organization suite', runAdminOrganizationSuite],
     ['browser organization context suite', runOrganizationContextSuite],
     ['browser organization membership suite', runOrganizationMembershipSuite],
-  ]) {
+  ];
+  for (const [suite, run] of process.env.BROWSER_INVITATIONS_ONLY === '1' ? suites.slice(0, 1) : suites) {
     if (interrupted) throw new Error('Interrupted.');
     try {
-      await run({ browser, origin, backendUrl, accountPassword });
+      await run({ browser, origin, backendUrl, accountPassword, dbUrl, database, dbUser: user, mailDir, Client, readBackendLogs: () => backendLogs });
     } catch {
       console.error('Isolated browser test failed during ' + suite + '.');
       process.exitCode = 1;

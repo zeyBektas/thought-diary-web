@@ -21,6 +21,11 @@ export default function VerifyEmailPage() {
     const value = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
     if (value) token.current = value;
     window.history.replaceState(null, "", window.location.pathname);
+    const reopen = () => {
+      if (new URLSearchParams(window.location.hash.slice(1)).has("token")) window.location.reload();
+    };
+    window.addEventListener("hashchange", reopen);
+    return () => window.removeEventListener("hashchange", reopen);
   }, []);
   async function run(work: () => Promise<void>) {
     if (busyRef.current) return;

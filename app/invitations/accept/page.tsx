@@ -34,7 +34,13 @@ export default function InvitationPage() {
     window.history.replaceState(null, "", window.location.pathname);
     let active = true;
     void invitationStatus(token.current).then((result) => { if (active) setStatus(result.status); }).catch(() => { if (active) setStatus("error"); });
-    return () => { active = false; };
+    // Opening another email link in this same tab can change only the hash,
+    // which does not remount the page. Reload to start a fresh, isolated flow.
+    const reopen = () => {
+      if (new URLSearchParams(window.location.hash.slice(1)).has("token")) window.location.reload();
+    };
+    window.addEventListener("hashchange", reopen);
+    return () => { active = false; window.removeEventListener("hashchange", reopen); };
   }, []);
   async function run(work: () => Promise<void>) {
     if (busyRef.current) return;
